@@ -1,0 +1,337 @@
+import { describe, expect, it } from 'vitest';
+import { makeShiftSlots, planGame, validatePlan, type PlanInput } from './planner';
+import { DEFAULT_SETTINGS, SPOTS, type Player, type Plan, type Spot, type Tier } from './types';
+
+const S = DEFAULT_SETTINGS;
+
+function p(id: string, primary: Spot, secondary: Spot[] = [], tier?: Tier): Player {
+  return { id, name: id, number: id.replace(/\D/g, '') || '0', primarySpot: primary, secondarySpots: secondary, tier };
+}
+
+/** A realistic roster: two kids who can bring the ball up, wings, bigs, and some flexible kids. */
+const BASE_ROSTER: Player[] = [
+  p('ava', 1, [2], 3),
+  p('ben', 2, [3, 1], 2),
+  p('cal', 3, [2, 4], 2),
+  p('dee', 4, [5, 3], 2),
+  p('eli', 5, [4], 1),
+  p('fay', 2, [3, 5], 1),
+  p('gus', 4, [3, 5], 3),
+  p('hal', 3, [1, 2], 2),
+  p('ivy', 5, [4], 2),
+  p('jo', 1, [3], 1),
+  p('kit', 2, [4], 3),
+  p('lou', 4, [5, 2], 1),
+];
+
+function roster(n: number): Player[] {
+  return BASE_ROSTER.slice(0, n);
+}
+
+function onCourt(plan: Plan, shift: number): string[] {
+  return SPOTS.map((s) => plan.shifts[shift].lineup[s]).filter((x): x is string => !!x);
+}
+
+function lists(player: Player, spot: Spot) {
+  return player.primarySpot === spot || player.secondarySpots.includes(spot);
+}
+
+function maxConsecutiveSits(plan: Plan, id: string, from = 0, until = plan.shifts.length): number {
+  let run = 0;
+  let max = 0;
+  for (let i = from; i < until; i++) {
+    if (onCourt(plan, i).includes(id)) run = 0;
+    else max = Math.max(max, ++run);
+  }
+  return max;
+}
+
+/** Invariants every generated plan must satisfy. */
+function expectSoundPlan(input: PlanInput, plan: Plan) {
+  const ids = new Set(input.players.map((x) => x.id));
+  plan.shifts.forEach((_shift, i) => {
+    const court = onCourt(plan, i);
+    expect(new Set(court).size, `shift ${i} has duplicates`).toBe(court.length);
+    court.forEach((id) => expect(ids.has(id), `unknown player ${id}`).toBe(true));
+    const available = input.players.filter((pl) => {
+      const a = input.availability?.[pl.id];
+      return (a?.from ?? 0) <= i && i < (a?.until ?? Infinity);
+    }).length;
+    expect(court.length, `shift ${i} size`).toBe(Math.min(5, available));
+  });
+}
+
+describe('makeShiftSlots', () => {
+  it('splits each half into equal shifts', () => {
+    const slots = makeShiftSlots(S);
+    expect(slots).toHaveLength(8);
+    expect(slots.map((s) => s.half)).toEqual([0, 0, 0, 0, 1, 1, 1, 1]);
+    expect(slots.map((s) => s.startMin)).toEqual([0, 5, 10, 15, 0, 5, 10, 15]);
+    expect(slots.every((s) => s.durationMin === 5)).toBe(true);
+  });
+
+  it('respects a custom shift count', () => {
+    const slots = makeShiftSlots({ ...S, shiftsPerHalf: 5 });
+    expect(slots).toHaveLength(10);
+    expect(slots[1].startMin).toBe(4);
+  });
+});
+
+describe.each([6, 7, 10, 12])('planGame with %i players', (n) => {
+  const input: PlanInput = { players: roster(n), settings: S };
+  const { plan, warnings, minutes } = planGame(input);
+
+  it('produces a full, valid lineup for every shift', () => {
+    expect(plan.shifts).toHaveLength(8);
+    expectSoundPlan(input, plan);
+  });
+
+  it('gives every player at least 10 minutes', () => {
+    for (const pl of input.players) expect(minutes[pl.id]).toBeGreaterThanOrEqual(10);
+    expect(warnings.filter((w) => w.code === 'min-minutes')).toEqual([]);
+  });
+
+  it('has a spot-1 player at spot 1 in every shift', () => {
+    plan.shifts.forEach((shift) => {
+      const id = shift.lineup[1]!;
+      expect(lists(input.players.find((x) => x.id === id)!, 1)).toBe(true);
+    });
+  });
+
+  it('puts everyone on a spot they list', () => {
+    plan.shifts.forEach((shift) => {
+      for (const spot of SPOTS) {
+        const pl = input.players.find((x) => x.id === shift.lineup[spot])!;
+        expect(lists(pl, spot), `${pl.id} at ${spot}`).toBe(true);
+      }
+    });
+    expect(warnings.filter((w) => w.code === 'unlisted-spot')).toEqual([]);
+  });
+
+  it('keeps minutes as even as possible (within one shift)', () => {
+    const values = Object.values(minutes);
+    expect(Math.max(...values) - Math.min(...values)).toBeLessThanOrEqual(5);
+    expect(values.reduce((a, b) => a + b, 0)).toBe(200);
+  });
+
+  it('never benches anyone for more than 2 shifts in a row', () => {
+    for (const pl of input.players) expect(maxConsecutiveSits(plan, pl.id)).toBeLessThanOrEqual(2);
+  });
+
+  it('balances skill tiers across shifts', () => {
+    const sums = plan.shifts.map((sh) =>
+      onCourt({ shifts: [sh] }, 0).reduce((t, id) => t + (input.players.find((x) => x.id === id)!.tier ?? 2), 0),
+    );
+    expect(Math.max(...sums) - Math.min(...sums)).toBeLessThanOrEqual(3);
+  });
+
+  it('is deterministic', () => {
+    expect(planGame(input).plan).toEqual(plan);
+  });
+
+  it('has no high-priority warnings', () => {
+    expect(warnings.filter((w) => w.level === 'high')).toEqual([]);
+  });
+});
+
+describe('only one player who can play spot 1', () => {
+  const players = roster(10).map((pl) => ({
+    ...pl,
+    primarySpot: pl.id !== 'ava' && pl.primarySpot === 1 ? (3 as Spot) : pl.primarySpot,
+    secondarySpots: pl.id === 'ava' ? pl.secondarySpots : pl.secondarySpots.filter((s) => s !== 1),
+  }));
+  const input: PlanInput = { players, settings: S };
+  const { plan, warnings, minutes } = planGame(input);
+
+  it('still produces a valid plan where everyone meets the minimum', () => {
+    expectSoundPlan(input, plan);
+    for (const pl of players) expect(minutes[pl.id]).toBeGreaterThanOrEqual(10);
+  });
+
+  it('puts that player at spot 1 every shift (spot 1 outranks even minutes)', () => {
+    plan.shifts.forEach((shift) => expect(shift.lineup[1]).toBe('ava'));
+    expect(warnings.filter((w) => w.code === 'no-spot1')).toEqual([]);
+  });
+
+  it('warns that the only spot-1 player never rests', () => {
+    const w = warnings.find((x) => x.code === 'spot1-overload');
+    expect(w).toBeDefined();
+    expect(w!.playerId).toBe('ava');
+  });
+
+  it('warns per shift when nobody present can play spot 1', () => {
+    const noPg = players.filter((x) => x.id !== 'ava');
+    const res = planGame({ players: noPg, settings: S });
+    expectSoundPlan({ players: noPg, settings: S }, res.plan);
+    expect(res.warnings.filter((w) => w.code === 'no-spot1')).toHaveLength(8);
+    expect(res.warnings.every((w) => w.code !== 'min-minutes')).toBe(true);
+  });
+});
+
+describe('no player lists spot 5', () => {
+  const players = roster(8).map((pl) => ({
+    ...pl,
+    primarySpot: pl.primarySpot === 5 ? (4 as Spot) : pl.primarySpot,
+    secondarySpots: pl.secondarySpots.filter((s) => s !== 5),
+  }));
+  const input: PlanInput = { players, settings: S };
+  const { plan, warnings, minutes } = planGame(input);
+
+  it('still fills all 5 spots and meets minimums', () => {
+    expectSoundPlan(input, plan);
+    plan.shifts.forEach((sh) => expect(sh.lineup[5]).toBeTruthy());
+    for (const pl of players) expect(minutes[pl.id]).toBeGreaterThanOrEqual(10);
+  });
+
+  it('warns once that nobody lists spot 5', () => {
+    expect(warnings.filter((w) => w.code === 'nobody-lists-spot')).toHaveLength(1);
+  });
+
+  it('fills spot 5 with a low-post player (the neighbouring spot) when possible', () => {
+    plan.shifts.forEach((sh) => {
+      const pl = players.find((x) => x.id === sh.lineup[5])!;
+      expect(lists(pl, 4)).toBe(true);
+    });
+  });
+
+  it('keeps every other spot filled by someone who lists it', () => {
+    plan.shifts.forEach((sh) => {
+      for (const spot of [1, 2, 3, 4] as Spot[]) {
+        expect(lists(players.find((x) => x.id === sh.lineup[spot])!, spot)).toBe(true);
+      }
+    });
+  });
+});
+
+describe('a player arriving at halftime', () => {
+  const players = roster(9);
+  const input: PlanInput = { players, settings: S, availability: { ivy: { from: 4 } } };
+  const { plan, minutes, warnings } = planGame(input);
+
+  it('does not schedule them in the first half', () => {
+    for (let i = 0; i < 4; i++) expect(onCourt(plan, i)).not.toContain('ivy');
+    expectSoundPlan(input, plan);
+  });
+
+  it('still gets them (and everyone else) to 10 minutes', () => {
+    for (const pl of players) expect(minutes[pl.id]).toBeGreaterThanOrEqual(10);
+    expect(warnings.filter((w) => w.level === 'high')).toEqual([]);
+  });
+
+  it('does not count the first half as sitting', () => {
+    expect(maxConsecutiveSits(plan, 'ivy', 4)).toBeLessThanOrEqual(2);
+  });
+
+  it('warns when a late arrival can no longer reach the minimum', () => {
+    const res = planGame({ players, settings: S, availability: { ivy: { from: 7 } } });
+    const w = res.warnings.find((x) => x.code === 'min-unreachable' && x.playerId === 'ivy');
+    expect(w).toBeDefined();
+    expect(res.minutes.ivy).toBe(5);
+  });
+});
+
+describe('a player fouling out mid-game (re-plan)', () => {
+  const players = roster(8);
+  const original = planGame({ players, settings: S });
+  // Gus fouls out during shift 4 (first shift of the 2nd half). Re-plan from shift 5 on, keeping played shifts.
+  const fouledOut = 'gus';
+  const slots = makeShiftSlots(S).map((slot, i) => (i <= 4 ? { ...slot, locked: original.plan.shifts[i].lineup } : slot));
+  // Shift 4 was cut short for Gus: replace him in the locked shift with whoever subbed in.
+  const input: PlanInput = { players, settings: S, shifts: slots, availability: { [fouledOut]: { until: 5 } } };
+  const { plan, minutes, warnings } = planGame(input);
+
+  it('keeps the shifts already played exactly as they were', () => {
+    for (let i = 0; i <= 4; i++) expect(plan.shifts[i].lineup).toEqual(original.plan.shifts[i].lineup);
+  });
+
+  it('never schedules the fouled-out player again', () => {
+    for (let i = 5; i < 8; i++) expect(onCourt(plan, i)).not.toContain(fouledOut);
+    expectSoundPlan(input, plan);
+  });
+
+  it('keeps everyone else at or above 10 minutes with spot 1 covered', () => {
+    for (const pl of players) if (pl.id !== fouledOut) expect(minutes[pl.id]).toBeGreaterThanOrEqual(10);
+    for (let i = 5; i < 8; i++) expect(lists(players.find((x) => x.id === plan.shifts[i].lineup[1])!, 1)).toBe(true);
+  });
+
+  it('works from actual minutes played (baseMinutes) instead of locked shifts', () => {
+    // Live re-plan: 3 shifts left, Cal has played 0 (arrived late, sat), others have 15.
+    const base = Object.fromEntries(players.map((x) => [x.id, x.id === 'cal' ? 0 : 15]));
+    const res = planGame({
+      players: players.filter((x) => x.id !== fouledOut),
+      settings: S,
+      shifts: makeShiftSlots(S).slice(5),
+      baseMinutes: base,
+    });
+    expect(res.plan.shifts).toHaveLength(3);
+    expect(res.minutes.cal).toBeGreaterThanOrEqual(10);
+    expect(res.plan.shifts.filter((sh) => Object.values(sh.lineup).includes('cal')).length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('warns when the fouled-out player ends under the minimum', () => {
+    const early = { players, settings: S, availability: { eli: { until: 1 } } };
+    const res = planGame(early);
+    expect(res.minutes.eli).toBeLessThan(10);
+    expect(res.warnings.some((w) => w.playerId === 'eli' && w.code === 'min-unreachable')).toBe(true);
+    expect(warnings.some((w) => w.code === 'min-minutes')).toBe(false);
+  });
+});
+
+describe('validatePlan (manual edits)', () => {
+  const players = roster(10);
+  const input: PlanInput = { players, settings: S };
+  const { plan } = planGame(input);
+
+  it('reports no high warnings on a generated plan', () => {
+    expect(validatePlan(input, plan).warnings.filter((w) => w.level === 'high')).toEqual([]);
+  });
+
+  it('flags a manual edit that leaves a player under 10 minutes but still returns the plan', () => {
+    const edited: Plan = structuredClone(plan);
+    // Bench Jo everywhere by swapping her with someone on the bench in each shift she plays.
+    edited.shifts.forEach((sh) => {
+      const spot = SPOTS.find((s) => sh.lineup[s] === 'jo');
+      if (!spot) return;
+      const bench = players.find((x) => !Object.values(sh.lineup).includes(x.id))!;
+      sh.lineup[spot] = bench.id;
+    });
+    const res = validatePlan(input, edited);
+    expect(res.minutes.jo).toBe(0);
+    expect(res.warnings.some((w) => w.code === 'min-minutes' && w.playerId === 'jo' && w.level === 'high')).toBe(true);
+  });
+
+  it('flags a player on an unlisted spot and a shift with no spot-1 player', () => {
+    const edited: Plan = structuredClone(plan);
+    const sh = edited.shifts[0];
+    const eli = 'eli';
+    const benchEli = !Object.values(sh.lineup).includes(eli);
+    if (benchEli) sh.lineup[1] = eli;
+    else {
+      const at = SPOTS.find((s) => sh.lineup[s] === eli)!;
+      [sh.lineup[1], sh.lineup[at]] = [sh.lineup[at], sh.lineup[1]];
+    }
+    const res = validatePlan(input, edited);
+    expect(res.warnings.some((w) => w.code === 'no-spot1' && w.shift === 0)).toBe(true);
+    expect(res.warnings.some((w) => w.code === 'unlisted-spot' && w.shift === 0 && w.playerId === eli)).toBe(true);
+  });
+
+  it('flags duplicates and players who are not available', () => {
+    const edited: Plan = structuredClone(plan);
+    edited.shifts[2].lineup[2] = edited.shifts[2].lineup[3];
+    edited.shifts[3].lineup[4] = 'ghost';
+    const res = validatePlan(input, edited);
+    expect(res.warnings.some((w) => w.code === 'duplicate' && w.shift === 2)).toBe(true);
+    expect(res.warnings.some((w) => w.code === 'unavailable' && w.shift === 3)).toBe(true);
+  });
+
+  it('flags a player benched for more than 2 shifts in a row', () => {
+    const edited: Plan = structuredClone(plan);
+    for (let i = 0; i < 4; i++) {
+      const sh = edited.shifts[i];
+      const spot = SPOTS.find((s) => sh.lineup[s] === 'ava');
+      if (spot) sh.lineup[spot] = players.find((x) => !Object.values(sh.lineup).includes(x.id))!.id;
+    }
+    const res = validatePlan(input, edited);
+    expect(res.warnings.some((w) => w.code === 'long-sit' && w.playerId === 'ava' && w.level === 'low')).toBe(true);
+  });
+});

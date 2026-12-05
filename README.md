@@ -1,2 +1,43 @@
 # bbcoach
- Basketball Coaching App
+
+Bench Coach: a mobile-first, offline PWA for running subs and playing time for a youth rec basketball team on game day. No accounts and no backend. Everything is saved in the browser's localStorage.
+
+## Use it
+
+```sh
+npm install
+npm run dev       # local dev server
+npm test          # planner + game logic unit tests
+npm run build     # type-check and build the PWA into dist/
+npm run preview   # serve the built app
+```
+
+Every push to `main` builds, tests and deploys to GitHub Pages via `.github/workflows/deploy.yml` (one-time setup: repo Settings → Pages → Source: GitHub Actions). Or host `dist/` on any static host, open it on your phone once while online, then "Add to Home Screen". After that it works with no connection.
+
+## Screens
+
+- **Team**: roster (name, jersey, primary + secondary floor spots, optional balancing tier) and league rules.
+- **Plan**: attendance (Here / 2nd half / Out), generate the shift plan, and tap two players to swap. Warnings update live, but a plan is never blocked from being saved.
+- **Live**: half-court with the five spots, bench with a "next in" queue, one-tap subs (bench player, then court player), Start/Pause/Resume, End half, clock nudges, fouls, timeouts, undo, and re-plan.
+- **Summary**: minutes, fouls, minimum met, and optional effort stats.
+
+## Floor spots
+
+| Spot | Where | Group |
+| --- | --- | --- |
+| 1 | Top of the key (brings the ball up) | Top |
+| 2 / 3 | Left / right wing | Wings |
+| 4 / 5 | Left / right low | Low |
+
+## Planner
+
+`src/domain/planner.ts`. A greedy fill (fewest minutes first) is improved by a deterministic local search that swaps court and bench players within a shift and trades shifts between players. Spots within a shift are assigned exactly (all 120 orderings). The score is weighted in the league's priority order:
+
+1. Every player reaches the minimum (hard)
+2. Someone who plays spot 1 is at spot 1 (near-hard, warns if impossible)
+3. Players on spots they list (neighbouring spot preferred as a fallback)
+4. Even minutes
+5. Skill-tier balance across shifts
+6. No more than 2 shifts sitting in a row
+
+Re-planning uses the same solver with already-played shifts locked, real minutes as a starting balance, and only players who can still play.

@@ -1,0 +1,327 @@
+import { lineupIds, makeShiftSlots, planGame, type ShiftSlot } from './planner';
+import { SPOTS, type Lineup, type Plan, type Player, type Settings, type Spot } from './types';
+
+export type Attendance = 'present' | 'late' | 'absent';
+export type StatKey = 'defl' | 'reb' | 'ast';
+export const STAT_LABELS: Record<StatKey, string> = { defl: 'Deflections', reb: 'Rebounds', ast: 'Assists' };
+
+export interface PlayerGameState {
+  ms: number;
+  fouls: number;
+  out?: 'fouled' | 'injured';
+  stats: Record<StatKey, number>;
+}
+
+export interface Game {
+  id: string;
+  createdAt: number;
+  opponent: string;
+  attendance: Record<string, Attendance>;
+  plan: Plan | null;
+  phase: 'pregame' | 'live' | 'final';
+  half: number;
+  /** Committed elapsed time in the current half. */
+  halfElapsedMs: number;
+  /** Epoch ms when the clock was last started, or null when paused. */
+  runningSince: number | null;
+  court: Lineup;
+  /** Index of the plan shift most recently put on court. */
+  appliedShift: number;
+  players: Record<string, PlayerGameState>;
+  teamFouls: number[];
+  timeoutsUsed: number[];
+  /** Set when reality drifted from the plan (foul-out, injury, arrival) and a re-plan would help. */
+  needsReplan?: string;
+}
+
+export function newGame(roster: Player[], settings: Settings, now = Date.now()): Game {
+  return {
+    id: `g${now.toString(36)}`,
+    createdAt: now,
+    opponent: '',
+    attendance: Object.fromEntries(roster.map((p) => [p.id, 'present' as Attendance])),
+    plan: null,
+    phase: 'pregame',
+    half: 0,
+    halfElapsedMs: 0,
+    runningSince: null,
+    court: emptyLineup(),
+    appliedShift: -1,
+    players: Object.fromEntries(roster.map((p) => [p.id, blankPlayer()])),
+    teamFouls: Array(settings.halves).fill(0),
+    timeoutsUsed: Array(settings.halves).fill(0),
+  };
+}
+
+export function blankPlayer(): PlayerGameState {
+  return { ms: 0, fouls: 0, stats: { defl: 0, reb: 0, ast: 0 } };
+}
+
+export function emptyLineup(): Lineup {
+  return { 1: null, 2: null, 3: null, 4: null, 5: null };
+}
+
+export function ensurePlayer(g: Game, id: string): PlayerGameState {
+  return g.players[id] ?? blankPlayer();
+}
+
+// ---------- clock ----------
+
+export function halfElapsed(g: Game, now: number): number {
+  return g.halfElapsedMs + (g.runningSince !== null ? Math.max(0, now - g.runningSince) : 0);
+}
+
+export function playedMs(g: Game, id: string, now: number): number {
+  const base = g.players[id]?.ms ?? 0;
+  if (g.runningSince === null || !lineupIds(g.court).includes(id)) return base;
+  return base + Math.max(0, now - g.runningSince);
+}
+
+/** Bank the running time into the clock and on-court players. Call before any lineup change. */
+export function commit(g: Game, now: number): Game {
+  if (g.runningSince === null) return g;
+  const delta = Math.max(0, now - g.runningSince);
+  const players = { ...g.players };
+  for (const id of lineupIds(g.court)) players[id] = { ...ensurePlayer(g, id), ms: ensurePlayer(g, id).ms + delta };
+  return { ...g, players, halfElapsedMs: g.halfElapsedMs + delta, runningSince: now };
+}
+
+export function toggleClock(g: Game, now: number): Game {
+  if (g.runningSince !== null) return { ...commit(g, now), runningSince: null };
+  return { ...g, runningSince: now, phase: g.phase === 'pregame' ? 'live' : g.phase };
+}
+
+/** Nudge the clock to match the scoreboard. On-court players get (or lose) the same time. */
+export function adjustClock(g: Game, deltaMs: number, now: number): Game {
+  const c = commit(g, now);
+  const applied = Math.max(-c.halfElapsedMs, deltaMs);
+  const players = { ...c.players };
+  for (const id of lineupIds(c.court)) {
+    const ps = ensurePlayer(c, id);
+    players[id] = { ...ps, ms: Math.max(0, ps.ms + applied) };
+  }
+  return { ...c, players, halfElapsedMs: c.halfElapsedMs + applied };
+}
+
+export function endHalf(g: Game, settings: Settings, now: number): Game {
+  const c = { ...commit(g, now), runningSince: null };
+  if (c.half + 1 < settings.halves) return { ...c, half: c.half + 1, halfElapsedMs: 0 };
+  return { ...c, phase: 'final' };
+}
+
+// ---------- lineup ----------
+
+export function spotOf(lineup: Lineup, id: string): Spot | undefined {
+  return SPOTS.find((s) => lineup[s] === id);
+}
+
+/** Put a bench player in at a spot. Whoever was there goes to the bench. */
+export function subIn(g: Game, benchId: string, spot: Spot, now: number): Game {
+  const c = commit(g, now);
+  const court = { ...c.court };
+  const existing = spotOf(court, benchId);
+  if (existing) court[existing] = null;
+  court[spot] = benchId;
+  return advanceIfMatches({ ...c, court, players: { ...c.players, [benchId]: ensurePlayer(c, benchId) } });
+}
+
+/** Move a court player to another spot, swapping with whoever is there. */
+export function moveSpot(g: Game, from: Spot, to: Spot): Game {
+  const court = { ...g.court };
+  [court[from], court[to]] = [court[to] ?? null, court[from] ?? null];
+  return { ...g, court };
+}
+
+export function benchPlayer(g: Game, spot: Spot, now: number): Game {
+  const c = commit(g, now);
+  return { ...c, court: { ...c.court, [spot]: null } };
+}
+
+export function canPlay(g: Game, id: string): boolean {
+  const a = g.attendance[id];
+  return (a === 'present' || a === 'late') && !g.players[id]?.out;
+}
+
+/** Put a whole planned shift on court (skipping anyone who can't play). */
+export function applyShift(g: Game, index: number, now: number): Game {
+  const shift = g.plan?.shifts[index];
+  if (!shift) return g;
+  const c = commit(g, now);
+  const court = emptyLineup();
+  for (const s of SPOTS) {
+    const id = shift.lineup[s];
+    court[s] = id && canPlay(c, id) ? id : null;
+  }
+  // Fill holes left by unavailable players with available bench players.
+  const used = new Set(lineupIds(court));
+  const spare = Object.keys(c.attendance).filter((id) => canPlay(c, id) && !used.has(id));
+  for (const s of SPOTS) if (!court[s] && spare.length) court[s] = spare.shift()!;
+  return { ...c, court, appliedShift: index };
+}
+
+/** If the court now matches the next planned shift, count it as applied. */
+function advanceIfMatches(g: Game): Game {
+  const next = g.plan?.shifts[g.appliedShift + 1];
+  if (!next) return g;
+  const want = new Set(lineupIds(next.lineup));
+  const have = lineupIds(g.court);
+  if (have.length === want.size && have.every((id) => want.has(id))) return { ...g, appliedShift: g.appliedShift + 1 };
+  return g;
+}
+
+export function nextShiftIndex(g: Game): number | null {
+  const i = g.appliedShift + 1;
+  return g.plan && i < g.plan.shifts.length ? i : null;
+}
+
+// ---------- fouls, stats, timeouts ----------
+
+export function addFoul(g: Game, id: string, settings: Settings): Game {
+  const ps = ensurePlayer(g, id);
+  const fouls = ps.fouls + 1;
+  const teamFouls = g.teamFouls.slice();
+  teamFouls[g.half] = (teamFouls[g.half] ?? 0) + 1;
+  return {
+    ...g,
+    teamFouls,
+    players: { ...g.players, [id]: { ...ps, fouls, out: fouls >= settings.foulOutAt ? 'fouled' : ps.out } },
+    needsReplan: fouls === settings.foulOutAt ? 'Fouled out' : g.needsReplan,
+  };
+}
+
+export function addStat(g: Game, id: string, key: StatKey): Game {
+  const ps = ensurePlayer(g, id);
+  return { ...g, players: { ...g.players, [id]: { ...ps, stats: { ...ps.stats, [key]: ps.stats[key] + 1 } } } };
+}
+
+export function useTimeout(g: Game, now: number): Game {
+  const c = { ...commit(g, now), runningSince: null };
+  const timeoutsUsed = c.timeoutsUsed.slice();
+  timeoutsUsed[c.half] = (timeoutsUsed[c.half] ?? 0) + 1;
+  return { ...c, timeoutsUsed };
+}
+
+export function setPlayedMinutes(g: Game, id: string, minutes: number, now: number): Game {
+  const c = commit(g, now);
+  const ps = ensurePlayer(c, id);
+  return { ...c, players: { ...c.players, [id]: { ...ps, ms: Math.max(0, Math.round(minutes * 60000)) } } };
+}
+
+export function setOut(g: Game, id: string, out: PlayerGameState['out'], now: number): Game {
+  const c = commit(g, now);
+  const ps = ensurePlayer(c, id);
+  let court = c.court;
+  if (out) {
+    const s = spotOf(court, id);
+    if (s) court = { ...court, [s]: null };
+  }
+  return { ...c, court, players: { ...c.players, [id]: { ...ps, out } }, needsReplan: out ? 'Player out' : 'Player back' };
+}
+
+export function setAttendance(g: Game, id: string, a: Attendance): Game {
+  return {
+    ...g,
+    attendance: { ...g.attendance, [id]: a },
+    players: { ...g.players, [id]: ensurePlayer(g, id) },
+    needsReplan: g.phase === 'pregame' ? g.needsReplan : a === 'absent' ? 'Player left' : 'Player arrived',
+  };
+}
+
+// ---------- minutes status ----------
+
+export type MinuteStatus = 'met' | 'ok' | 'warn' | 'danger';
+
+export function remainingGameMs(g: Game, settings: Settings, now: number): number {
+  const halfMs = settings.halfMinutes * 60000;
+  return Math.max(0, halfMs - halfElapsed(g, now)) + Math.max(0, settings.halves - g.half - 1) * halfMs;
+}
+
+/**
+ * met: reached the minimum. ok: under, plenty of time. warn: needs to be on court for nearly
+ * all remaining time (5 min of slack or less). danger: can no longer reach it.
+ */
+export function minuteStatus(played: number, remaining: number, settings: Settings): MinuteStatus {
+  const need = settings.minMinutes * 60000 - played;
+  if (need <= 0) return 'met';
+  const slack = remaining - need;
+  if (slack < 0) return 'danger';
+  if (slack <= 5 * 60000) return 'warn';
+  return 'ok';
+}
+
+// ---------- planning ----------
+
+export function presentPlayers(roster: Player[], g: Game): Player[] {
+  return roster.filter((p) => g.attendance[p.id] === 'present' || g.attendance[p.id] === 'late');
+}
+
+/** Planner input for a pre-game plan: present players, with late ones arriving at halftime. */
+export function pregameInput(roster: Player[], g: Game, settings: Settings) {
+  const players = presentPlayers(roster, g);
+  const availability = Object.fromEntries(
+    players.filter((p) => g.attendance[p.id] === 'late').map((p) => [p.id, { from: settings.shiftsPerHalf }]),
+  );
+  return { players, settings, availability };
+}
+
+export function pregamePlan(roster: Player[], g: Game, settings: Settings) {
+  return planGame(pregameInput(roster, g, settings));
+}
+
+/**
+ * Re-plan the rest of the game from what actually happened: real minutes played, the current
+ * lineup kept for the rest of its shift, and only players who can still play.
+ */
+export function replan(roster: Player[], g: Game, settings: Settings, now: number) {
+  const plan = g.plan ?? { shifts: makeShiftSlots(settings).map((s) => ({ ...s, lineup: emptyLineup() })) };
+  const elapsedMin = halfElapsed(g, now) / 60000;
+  const players = roster.filter((p) => canPlay(g, p.id));
+  const baseMinutes = Object.fromEntries(players.map((p) => [p.id, playedMs(g, p.id, now) / 60000]));
+  const cur = plan.shifts[g.appliedShift];
+  const slots: ShiftSlot[] = [];
+  if (cur && cur.half === g.half) {
+    const remaining = Math.max(0, cur.startMin + cur.durationMin - elapsedMin);
+    slots.push({ ...cur, durationMin: remaining, locked: g.court });
+  }
+  const future = plan.shifts.slice(g.appliedShift + 1);
+  for (const s of future) slots.push({ half: s.half, startMin: s.startMin, durationMin: s.durationMin });
+  // Players marked "2nd half" who haven't arrived yet only count from the first 2nd-half shift.
+  const firstLaterHalf = slots.findIndex((s) => s.half > g.half);
+  const availability = Object.fromEntries(
+    players
+      .filter((p) => g.attendance[p.id] === 'late' && g.half === 0)
+      .map((p) => [p.id, { from: firstLaterHalf < 0 ? slots.length : firstLaterHalf }]),
+  );
+  const result = planGame({ players, settings, shifts: slots, baseMinutes, availability });
+  const newFuture = result.plan.shifts.slice(slots.length - future.length);
+  const shifts = [...plan.shifts.slice(0, g.appliedShift + 1), ...newFuture];
+  return { plan: { shifts }, warnings: result.warnings, minutes: result.minutes };
+}
+
+export interface SummaryRow {
+  id: string;
+  name: string;
+  number: string;
+  minutes: number;
+  fouls: number;
+  met: boolean;
+  stats: Record<StatKey, number>;
+  attendance: Attendance;
+}
+
+export function summarize(roster: Player[], g: Game, settings: Settings, now: number): SummaryRow[] {
+  return presentPlayers(roster, g).map((p) => {
+    const ps = ensurePlayer(g, p.id);
+    const ms = playedMs(g, p.id, now);
+    return {
+      id: p.id,
+      name: p.name,
+      number: p.number,
+      minutes: ms / 60000,
+      fouls: ps.fouls,
+      met: ms >= settings.minMinutes * 60000,
+      stats: ps.stats,
+      attendance: g.attendance[p.id],
+    };
+  });
+}

@@ -1,0 +1,111 @@
+import { describe, expect, it } from 'vitest';
+import {
+  addFoul, adjustClock, applyShift, endHalf, halfElapsed, minuteStatus, newGame, playedMs, pregamePlan,
+  replan, subIn, toggleClock, useTimeout,
+} from './game';
+import { lineupIds } from './planner';
+import { DEFAULT_SETTINGS, type Player, type Spot } from './types';
+
+const S = DEFAULT_SETTINGS;
+const MIN = 60000;
+const mk = (id: string, a: Spot, b: Spot[] = []): Player => ({ id, name: id, number: '1', primarySpot: a, secondarySpots: b });
+const roster = [
+  mk('ava', 1, [2]), mk('ben', 2, [3, 1]), mk('cal', 3, [2, 4]), mk('dee', 4, [5, 3]),
+  mk('eli', 5, [4]), mk('fay', 2, [3, 5]), mk('gus', 4, [3, 5]), mk('hal', 3, [1, 2]),
+];
+
+function started() {
+  let g = newGame(roster, S, 0);
+  g = { ...g, plan: pregamePlan(roster, g, S).plan };
+  return applyShift(g, 0, 0);
+}
+
+describe('playing-time clock', () => {
+  it('accrues only for on-court players while running', () => {
+    let g = started();
+    const court = lineupIds(g.court);
+    const bench = roster.find((p) => !court.includes(p.id))!.id;
+    g = toggleClock(g, 0);
+    expect(playedMs(g, court[0], 2 * MIN)).toBe(2 * MIN);
+    expect(playedMs(g, bench, 2 * MIN)).toBe(0);
+    g = toggleClock(g, 2 * MIN); // pause
+    expect(halfElapsed(g, 10 * MIN)).toBe(2 * MIN);
+    expect(playedMs(g, court[0], 10 * MIN)).toBe(2 * MIN);
+  });
+
+  it('credits the outgoing player up to the sub and the incoming player after', () => {
+    let g = toggleClock(started(), 0);
+    const out = g.court[3]!;
+    const inc = roster.find((p) => !lineupIds(g.court).includes(p.id))!.id;
+    g = subIn(g, inc, 3, 3 * MIN);
+    expect(g.court[3]).toBe(inc);
+    expect(playedMs(g, out, 5 * MIN)).toBe(3 * MIN);
+    expect(playedMs(g, inc, 5 * MIN)).toBe(2 * MIN);
+  });
+
+  it('adjusts the clock and on-court minutes together, never below zero', () => {
+    let g = toggleClock(started(), 0);
+    g = adjustClock(g, 30000, MIN);
+    expect(halfElapsed(g, MIN)).toBe(1.5 * MIN);
+    expect(playedMs(g, g.court[1]!, MIN)).toBe(1.5 * MIN);
+    g = adjustClock(g, -5 * MIN, MIN);
+    expect(halfElapsed(g, MIN)).toBe(0);
+  });
+
+  it('timeouts pause the clock; ending the half resets it', () => {
+    let g = toggleClock(started(), 0);
+    g = useTimeout(g, 4 * MIN);
+    expect(g.runningSince).toBeNull();
+    expect(g.timeoutsUsed[0]).toBe(1);
+    g = endHalf(g, S, 5 * MIN);
+    expect(g.half).toBe(1);
+    expect(halfElapsed(g, 9 * MIN)).toBe(0);
+    g = endHalf(g, S, 9 * MIN);
+    expect(g.phase).toBe('final');
+  });
+});
+
+describe('fouls', () => {
+  it('counts team fouls per half and fouls a player out at 5', () => {
+    let g = started();
+    for (let i = 0; i < 5; i++) g = addFoul(g, 'ava', S);
+    expect(g.players.ava.out).toBe('fouled');
+    expect(g.teamFouls).toEqual([5, 0]);
+  });
+});
+
+describe('live re-plan', () => {
+  it('keeps played shifts, excludes fouled-out players and keeps minimums', () => {
+    let g = toggleClock(started(), 0);
+    g = applyShift(g, 1, 5 * MIN);
+    g = applyShift(g, 2, 10 * MIN);
+    for (let i = 0; i < 5; i++) g = addFoul(g, 'ben', S);
+    const { plan, minutes } = replan(roster, g, S, 12 * MIN);
+    expect(plan.shifts).toHaveLength(8);
+    expect(plan.shifts.slice(0, 3)).toEqual(g.plan!.shifts.slice(0, 3));
+    for (const sh of plan.shifts.slice(3)) expect(lineupIds(sh.lineup)).not.toContain('ben');
+    for (const p of roster) if (p.id !== 'ben') expect(minutes[p.id]).toBeGreaterThanOrEqual(10);
+  });
+
+  it('fits in a player who arrives at halftime', () => {
+    let g = newGame(roster, S, 0);
+    g = { ...g, attendance: { ...g.attendance, hal: 'absent' } };
+    g = { ...g, plan: pregamePlan(roster, g, S).plan };
+    g = toggleClock(applyShift(g, 0, 0), 0);
+    for (let i = 1; i < 4; i++) g = applyShift(g, i, i * 5 * MIN);
+    g = endHalf(g, S, 20 * MIN);
+    g = { ...g, attendance: { ...g.attendance, hal: 'present' } };
+    const { plan, minutes } = replan(roster, g, S, 20 * MIN);
+    expect(minutes.hal).toBeGreaterThanOrEqual(10);
+    expect(plan.shifts.slice(4).filter((sh) => lineupIds(sh.lineup).includes('hal')).length).toBeGreaterThanOrEqual(2);
+  });
+});
+
+describe('minuteStatus', () => {
+  it('escalates as time runs out', () => {
+    expect(minuteStatus(10 * MIN, 0, S)).toBe('met');
+    expect(minuteStatus(0, 25 * MIN, S)).toBe('ok');
+    expect(minuteStatus(5 * MIN, 9 * MIN, S)).toBe('warn');
+    expect(minuteStatus(5 * MIN, 4 * MIN, S)).toBe('danger');
+  });
+});
