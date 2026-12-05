@@ -1,0 +1,85 @@
+import { useState } from 'react';
+import { encodeTeamLink, exportTeam, importTeam, parseTeamFile } from '../domain/teamFile';
+import { uid, useStore } from '../store';
+import { Sheet } from './common';
+
+export function ImportSheet(props: { initialText?: string; onClose: () => void }) {
+  const { state, set } = useStore();
+  const [text, setText] = useState(props.initialText ?? '');
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+
+  const preview = (() => {
+    try {
+      return text.trim() ? parseTeamFile(text) : null;
+    } catch {
+      return null;
+    }
+  })();
+
+  const doImport = () => {
+    try {
+      const file = parseTeamFile(text);
+      const res = importTeam(state.roster, file, uid);
+      set((s) => ({
+        ...s,
+        roster: res.roster,
+        opening: file.opening ? res.opening : s.opening,
+        closing: file.closing ? res.closing : s.closing,
+      }));
+      const extras = [file.opening && 'starting five', file.closing && 'closing five'].filter(Boolean).join(' and ');
+      setMsg({
+        ok: true,
+        text: `Imported: ${res.added} added, ${res.updated} updated${extras ? `, plus the ${extras}` : ''}.`,
+      });
+      setText('');
+    } catch (e) {
+      setMsg({ ok: false, text: (e as Error).message });
+    }
+  };
+
+  const copy = async (value: string, what: string) => {
+    try {
+      await navigator.clipboard.writeText(value);
+      setMsg({ ok: true, text: `${what} copied.` });
+    } catch {
+      setText(value);
+      setMsg({ ok: true, text: `Couldn't reach the clipboard, so the ${what.toLowerCase()} is in the box above to copy by hand.` });
+    }
+  };
+
+  const file = exportTeam(state.roster, state.closing, state.opening);
+  const link = `${location.origin}${location.pathname}#import=${encodeTeamLink(file)}`;
+
+  return (
+    <Sheet title="Import / export team" onClose={props.onClose}>
+      <div className="form">
+        <p className="hint">
+          Paste team text here. Players are matched by name, so importing again updates them instead of adding duplicates.
+        </p>
+        <textarea
+          className="paste"
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          placeholder='{"players":[{"name":"Sam","number":"4","spots":[1,2]}]}'
+          spellCheck={false}
+          autoCapitalize="off"
+          autoCorrect="off"
+        />
+        <button className="btn big" onClick={doImport} disabled={!text.trim()}>
+          {preview ? `Import ${preview.players.length} players` : 'Import'}
+        </button>
+        {msg && <p className={`banner ${msg.ok ? '' : 'warn'}`}>{msg.text}</p>}
+        <h2>Back up or share</h2>
+        <p className="hint">Your team is saved on this phone only. Copy it to keep a backup or to load it on another device.</p>
+        <div className="btn-row">
+          <button className="btn ghost" onClick={() => copy(JSON.stringify(file, null, 1), 'Team text')} disabled={!state.roster.length}>
+            Copy team text
+          </button>
+          <button className="btn ghost" onClick={() => copy(link, 'Import link')} disabled={!state.roster.length}>
+            Copy import link
+          </button>
+        </div>
+      </div>
+    </Sheet>
+  );
+}

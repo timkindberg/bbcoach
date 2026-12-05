@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { Game, SummaryRow } from './domain/game';
-import { DEFAULT_SETTINGS, type Player, type Settings } from './domain/types';
+import { DEFAULT_SETTINGS, type Lineup, type Player, type Settings } from './domain/types';
 
 export type Tab = 'team' | 'plan' | 'live' | 'summary';
 
@@ -14,6 +14,10 @@ export interface PastGame {
 export interface AppState {
   version: 1;
   roster: Player[];
+  /** The lineup to have on court at the end of games (spot -> player id). */
+  closing: Lineup | null;
+  /** The balanced starting five (spot -> player id). */
+  opening: Lineup | null;
   settings: Settings;
   game: Game | null;
   undo: Game[];
@@ -25,7 +29,7 @@ const KEY = 'bbcoach:v1';
 const UNDO_LIMIT = 40;
 
 function initial(): AppState {
-  return { version: 1, roster: [], settings: DEFAULT_SETTINGS, game: null, undo: [], past: [], tab: 'team' };
+  return { version: 1, roster: [], closing: null, opening: null, settings: DEFAULT_SETTINGS, game: null, undo: [], past: [], tab: 'team' };
 }
 
 export function load(): AppState {

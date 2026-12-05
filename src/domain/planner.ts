@@ -26,6 +26,10 @@ export interface PlanInput {
   /** Consecutive shifts already sat before the first shift in `shifts`. */
   initialSits?: Record<string, number>;
   availability?: Record<string, Availability>;
+  /** Preferred lineup for the first shift in `shifts` (e.g. the coach's balanced starting five). */
+  opening?: Lineup | null;
+  /** Preferred lineup for the final shift (e.g. the team's best five to close games). */
+  closing?: Lineup | null;
   seed?: number;
 }
 
@@ -46,6 +50,8 @@ const W_SECONDARY = 1; // prefer primary over secondary spots
 const W_EVEN = 10; // per squared minute away from the mean
 const W_TIER = 4; // per squared tier point away from the average shift
 const W_SIT = 3; // per shift beyond the consecutive-sit limit
+// Opening/closing lineups sit just under the minimum-minutes and spot-1 rules, above spot fit and evenness.
+const W_CLOSE = 5_000; // per opening/closing-lineup player missing from that shift
 
 const NEIGHBOUR: Record<Spot, Spot | null> = { 1: null, 2: 3, 3: 2, 4: 5, 5: 4 };
 
@@ -140,6 +146,15 @@ export function planGame(input: PlanInput): PlanResult {
       : null,
   );
   const free = slots.map((_, s) => s).filter((s) => !lockedSets[s]);
+  // Preferred lineups (opening / closing): shift index -> available player indices.
+  const preferred = new Map<number, { lineup: Lineup; want: number[] }>();
+  const prefer = (s: number, lineup?: Lineup | null) => {
+    if (!lineup || s < 0 || s >= S || lockedSets[s]) return;
+    const want = lineupIds(lineup).filter((id) => idx.has(id) && avail[s][idx.get(id)!]).map((id) => idx.get(id)!);
+    if (want.length) preferred.set(s, { lineup, want });
+  };
+  prefer(0, input.opening);
+  prefer(S - 1, input.closing);
 
   // The most a player could possibly play, so we never chase an impossible minimum.
   const reachable = players.map((_, p) => {
@@ -180,6 +195,7 @@ export function planGame(input: PlanInput): PlanResult {
         }
       }
     }
+    for (const [s, pref] of preferred) for (const p of pref.want) if (!sets[s].includes(p)) c += W_CLOSE;
     let sum = 0;
     let cnt = 0;
     for (let p = 0; p < n; p++) {
@@ -294,11 +310,26 @@ export function planGame(input: PlanInput): PlanResult {
     if (cand.c < best.c) best = cand;
   }
 
+  // If a preferred five made their shift intact, use the coach's spots for them.
+  const finalLineup = (s: number): Lineup => {
+    const set = best.sets[s];
+    const pref = preferred.get(s);
+    if (pref && pref.want.length === set.length && set.every((p) => pref.want.includes(p))) {
+      const lu: Lineup = {};
+      for (const spot of SPOTS) {
+        const id = pref.lineup[spot];
+        lu[spot] = id && idx.has(id) && pref.want.includes(idx.get(id)!) ? id : null;
+      }
+      return lu;
+    }
+    return assign(set).lineup;
+  };
+
   const shifts: Shift[] = slots.map((slot, s) => ({
     half: slot.half,
     startMin: slot.startMin,
     durationMin: slot.durationMin,
-    lineup: slot.locked ? { ...slot.locked } : assign(best.sets[s]).lineup,
+    lineup: slot.locked ? { ...slot.locked } : finalLineup(s),
   }));
   const plan: Plan = { shifts };
   return { plan, ...validatePlan(input, plan) };
@@ -392,6 +423,24 @@ export function validatePlan(input: PlanInput, plan: Plan): { warnings: PlanWarn
       }
     }
   });
+
+  const checkPreferred = (i: number, lineup: Lineup | null | undefined, what: string) => {
+    const shift = plan.shifts[i];
+    if (!lineup || !shift || input.shifts?.[i]?.locked) return;
+    const missing = lineupIds(lineup).filter(
+      (id) => byId.has(id) && isAvailable(input, id, i) && !lineupIds(shift.lineup).includes(id),
+    );
+    if (missing.length) {
+      warnings.push({
+        code: 'closing',
+        level: 'low',
+        shift: i,
+        message: `${shiftLabel(shift)}: ${what} is missing ${missing.map(name).join(', ')}.`,
+      });
+    }
+  };
+  checkPreferred(0, input.opening, 'starting lineup');
+  checkPreferred(plan.shifts.length - 1, input.closing, 'closing lineup');
 
   for (const p of players) {
     if (reachable[p.id] < settings.minMinutes) {

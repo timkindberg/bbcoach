@@ -6,6 +6,7 @@ import { cellPlayer, swapCells, type Cell } from '../domain/planEdit';
 import { fmtMin, lineupIds, shiftLabel, validatePlan } from '../domain/planner';
 import { SPOTS, type PlanWarning } from '../domain/types';
 import { useStore } from '../store';
+import { LineupPicker } from './LineupPicker';
 
 const ATT: { v: Attendance; label: string }[] = [
   { v: 'present', label: 'Here' },
@@ -22,8 +23,8 @@ export function PlanScreen() {
 
   const validation = useMemo(() => {
     if (!game?.plan) return null;
-    return validatePlan(pregameInput(roster, game, settings), game.plan);
-  }, [game, roster, settings]);
+    return validatePlan(pregameInput(roster, game, settings, state.closing, state.opening), game.plan);
+  }, [game, roster, settings, state.closing, state.opening]);
 
   if (!game) {
     return (
@@ -51,7 +52,7 @@ export function PlanScreen() {
   const locked = (shift: number) => live && shift <= game.appliedShift;
 
   const generate = () => {
-    const { plan } = pregamePlan(roster, game, settings);
+    const { plan } = pregamePlan(roster, game, settings, state.closing, state.opening);
     act((g) => ({ ...g, plan, needsReplan: undefined }));
     setSel(null);
   };
@@ -113,6 +114,22 @@ export function PlanScreen() {
             ))}
           </ul>
         </section>
+      )}
+
+      {!live && (
+        <details className="lineups">
+          <summary>
+            Starting &amp; closing lineups
+            <span className="muted" style={{ marginLeft: 8 }}>
+              {[state.opening && 'start set', state.closing && 'close set'].filter(Boolean).join(', ') || 'optional'}
+            </span>
+          </summary>
+          <p className="hint">The plan tries to start with the first five and finish with the second, as long as everyone still gets their minutes.</p>
+          <h2>Starting five</h2>
+          <LineupPicker players={roster} value={state.opening} onChange={(opening) => set((s) => ({ ...s, opening }))} />
+          <h2>Closing five</h2>
+          <LineupPicker players={roster} value={state.closing} onChange={(closing) => set((s) => ({ ...s, closing }))} />
+        </details>
       )}
 
       {!live && (
