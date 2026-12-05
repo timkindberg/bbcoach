@@ -21,15 +21,11 @@ export interface ImportResult {
 
 const isSpot = (n: unknown): n is Spot => SPOTS.includes(n as Spot);
 
+/** Accepts the JSON format or the plain-text format (see formatTeamText). */
 export function parseTeamFile(text: string): TeamFile {
-  let data: unknown;
-  try {
-    data = JSON.parse(text.trim());
-  } catch {
-    throw new Error("That doesn't look like a team file. Paste the whole text, starting with {.");
-  }
-  const d = data as TeamFile;
-  if (!d || !Array.isArray(d.players)) throw new Error('No players found in that text.');
+  const t = text.trim();
+  const d = t.startsWith('{') ? parseJson(t) : parseTeamText(t);
+  if (!d || !Array.isArray(d.players) || !d.players.length) throw new Error('No players found in that text.');
   d.players.forEach((p, i) => {
     if (!p || typeof p.name !== 'string' || !p.name.trim()) throw new Error(`Player ${i + 1} has no name.`);
     if (!Array.isArray(p.spots) || !p.spots.length || !p.spots.every(isSpot)) {
@@ -37,6 +33,79 @@ export function parseTeamFile(text: string): TeamFile {
     }
   });
   return d;
+}
+
+function parseJson(t: string): TeamFile {
+  try {
+    return JSON.parse(t) as TeamFile;
+  } catch {
+    throw new Error("That team text is cut off or garbled. Copy the whole thing and try again.");
+  }
+}
+
+const LINEUP_LINE = /^(start(?:ing)?|open(?:ing)?|clos(?:e|ing))(?:\s+five|\s+lineup)?\s*:\s*(.*)$/i;
+const PLAYER_LINE = /^#?\s*(\d*)\s+(.+?)\s*:\s*([1-5](?:[\s,/]+[1-5])*)\s*(?:\(?\s*tier\s*([123])\s*\)?)?$/i;
+
+/**
+ * Plain-text team format, easy to type, edit and text to someone:
+ *
+ *   #22 Leo Shova: 1
+ *   #42 Ari Proctor: 2, 3, 4 (tier 3)
+ *   Start: 1 Leo, 2 Miles, 3 Ari, 4 Wayne, 5 Roman
+ *   Close: 1 Leo, 2 Ari, 3 Owen K, 4 Miles, 5 Roman
+ *
+ * Spots after the colon are in order: primary first. Lineup names can be shortened
+ * to anything that matches only one player ("Owen K").
+ */
+export function parseTeamText(text: string): TeamFile {
+  const file: TeamFile = { players: [] };
+  text.split(/\r?\n/).forEach((raw, i) => {
+    const line = raw.replace(/[\u2018\u2019]/g, "'").trim();
+    if (!line || line.startsWith('//')) return;
+    const lm = line.match(LINEUP_LINE);
+    if (lm) {
+      const lu: Record<string, string> = {};
+      for (const part of lm[2].split(',')) {
+        const m = part.trim().match(/^([1-5])\s*[:.)-]?\s+(.+)$/);
+        if (!m) throw new Error(`Line ${i + 1}: write each lineup entry as "spot name", like "1 Leo".`);
+        lu[m[1]] = m[2].trim();
+      }
+      if (/^s/i.test(lm[1]) || /^o/i.test(lm[1])) file.opening = lu;
+      else file.closing = lu;
+      return;
+    }
+    const pm = line.match(PLAYER_LINE) ?? line.match(/^()(.+?)\s*:\s*([1-5](?:[\s,/]+[1-5])*)\s*(?:\(?\s*tier\s*([123])\s*\)?)?$/i);
+    if (!pm) throw new Error(`Line ${i + 1} should look like "#22 Leo Shova: 1, 2". Got: ${line}`);
+    file.players.push({
+      name: pm[2].trim(),
+      number: pm[1] || '',
+      spots: pm[3].split(/[\s,/]+/).map(Number),
+      ...(pm[4] ? { tier: Number(pm[4]) } : {}),
+    });
+  });
+  return file;
+}
+
+export function formatTeamText(file: TeamFile): string {
+  const lines = file.players.map(
+    (p) => `${p.number ? `#${p.number} ` : ''}${p.name}: ${p.spots.join(', ')}${p.tier ? ` (tier ${p.tier})` : ''}`,
+  );
+  const lu = (label: string, m?: Record<string, string>) => {
+    if (!m || !Object.keys(m).length) return;
+    lines.push(`${label}: ${SPOTS.filter((s) => m[String(s)]).map((s) => `${s} ${m[String(s)]}`).join(', ')}`);
+  };
+  lu('Start', file.opening);
+  lu('Close', file.closing);
+  return lines.join('\n');
+}
+
+/** Exact (case-insensitive) name match, else the only player whose name starts with it ("Owen K"). */
+function findByName(roster: Player[], name: string): Player | undefined {
+  const k = name.trim().toLowerCase();
+  const exact = roster.find((p) => p.name.trim().toLowerCase() === k);
+  if (exact) return exact;
+  const starts = roster.filter((p) => p.name.trim().toLowerCase().startsWith(k));
+  return starts.length === 1 ? starts[0] : undefined;
 }
 
 /** Merge a team file into a roster, matching players by name (case-insensitive) so ids and history survive. */
@@ -68,7 +137,7 @@ export function importTeam(roster: Player[], file: TeamFile, makeId: () => strin
     const lu: Lineup = {};
     for (const s of SPOTS) {
       const name = m[String(s)];
-      lu[s] = (name && out.find((x) => key(x.name) === key(name))?.id) || null;
+      lu[s] = (name && findByName(out, name)?.id) || null;
     }
     return lu;
   };
