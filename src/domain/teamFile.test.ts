@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { decodeTeamLink, encodeTeamLink, exportTeam, importTeam, parseTeamFile, type TeamFile } from './teamFile';
+import { decodeTeamLink, encodeTeamLink, exportTeam, formatTeamText, importTeam, parseTeamFile, type TeamFile } from './teamFile';
 import type { Player } from './types';
 
 let n = 0;
@@ -43,7 +43,47 @@ describe('team import/export', () => {
   });
 
   it('rejects bad input with a readable message', () => {
-    expect(() => parseTeamFile('hello')).toThrow(/team file/);
+    expect(() => parseTeamFile('hello')).toThrow(/Line 1/);
+    expect(() => parseTeamFile('{"players":')).toThrow(/cut off/);
     expect(() => parseTeamFile('{"players":[{"name":"A","spots":[7]}]}')).toThrow(/spot/);
+  });
+});
+
+describe('plain-text team format', () => {
+  const text = `
+#22 Leo Park: 1
+#20 Dan Cole: 1
+#42 Ari Fox: 2, 3, 4 (tier 3)
+#24 Owen King: 3/2/4
+#50 Owen Shaw: 4 3
+Wes Kerr: 3
+Start: 1 Dan, 2 Ari, 3 Owen K, 4 Owen S, 5 Wes
+Close: 1 Leo, 2 Ari Fox, 3 Owen King
+`;
+
+  it('parses players, spots in order, tiers, and lineups with short names', () => {
+    const file = parseTeamFile(text);
+    expect(file.players).toHaveLength(6);
+    expect(file.players[2]).toEqual({ name: 'Ari Fox', number: '42', spots: [2, 3, 4], tier: 3 });
+    expect(file.players[3].spots).toEqual([3, 2, 4]);
+    expect(file.players[5]).toEqual({ name: 'Wes Kerr', number: '', spots: [3] });
+    const res = importTeam([], file, id);
+    const by = (n: string) => res.roster.find((p) => p.name === n)!.id;
+    expect(res.opening).toEqual({ 1: by('Dan Cole'), 2: by('Ari Fox'), 3: by('Owen King'), 4: by('Owen Shaw'), 5: by('Wes Kerr') });
+    expect(res.closing?.[1]).toBe(by('Leo Park'));
+  });
+
+  it('leaves an ambiguous short name empty instead of guessing', () => {
+    const res = importTeam([], parseTeamFile('#1 Owen King: 3\n#2 Owen Shaw: 4\nClose: 3 Owen'), id);
+    expect(res.closing?.[3]).toBeNull();
+  });
+
+  it('round-trips through formatTeamText', () => {
+    const file = parseTeamFile(text);
+    expect(parseTeamFile(formatTeamText(file))).toEqual(file);
+  });
+
+  it('points at the bad line', () => {
+    expect(() => parseTeamFile('#22 Leo Park: 1\nLeo is great')).toThrow(/Line 2/);
   });
 });
