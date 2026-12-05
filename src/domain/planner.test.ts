@@ -49,7 +49,7 @@ function maxConsecutiveSits(plan: Plan, id: string, from = 0, until = plan.shift
 /** Invariants every generated plan must satisfy. */
 function expectSoundPlan(input: PlanInput, plan: Plan) {
   const ids = new Set(input.players.map((x) => x.id));
-  plan.shifts.forEach((shift, i) => {
+  plan.shifts.forEach((_shift, i) => {
     const court = onCourt(plan, i);
     expect(new Set(court).size, `shift ${i} has duplicates`).toBe(court.length);
     court.forEach((id) => expect(ids.has(id), `unknown player ${id}`).toBe(true));
