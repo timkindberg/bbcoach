@@ -1152,3 +1152,13 @@ textarea.paste {
 .btn-row .btn {
   flex: 1;
 }
+
+.team-code {
+  font: 800 30px ui-monospace, Menlo, monospace;
+  letter-spacing: 2px;
+  text-align: center;
+  background: var(--bg);
+  border: 2px dashed var(--accent);
+  border-radius: 12px;
+  padding: 14px 8px;
+}

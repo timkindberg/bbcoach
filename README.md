@@ -41,3 +41,14 @@ Deployed on Vercel: every push to `main` goes to production, and every pull requ
 6. No more than 2 shifts sitting in a row
 
 Re-planning uses the same solver with already-played shifts locked, real minutes as a starting balance, and only players who can still play.
+
+## Sharing a team between coaches (optional)
+
+The roster, lineups, rules and finished-game summaries can be shared through a Turso database. Every phone keeps its own copy and works fully offline. It syncs in the background whenever it has a connection, and live games stay on the phone running them.
+
+Setup:
+1. Create a database at [turso.tech](https://turso.tech), then copy its URL and a read & write token.
+2. In the Vercel project settings, add the environment variables `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN` for Production and Preview.
+3. In the app, tap **Team → Share → Share this team** and give the code to the other coach. They tap **Join**.
+
+The database token stays on the server (`api/`). Only a hash of each team code is stored. Anyone with a code can edit that team.

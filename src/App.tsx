@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { decodeTeamLink } from './domain/teamFile';
 import { StoreProvider, useStore, type Tab } from './store';
+import { useTeamSync } from './sync';
 import { Live } from './ui/Live';
 import { PlanScreen } from './ui/PlanScreen';
 import { Summary } from './ui/Summary';
@@ -27,6 +28,7 @@ function takeImportLink(): string | null {
 
 function Shell() {
   const { state, set } = useStore();
+  const syncNow = useTeamSync();
   const [pendingImport, setPendingImport] = useState<string | null>(takeImportLink);
   const tab = pendingImport ? 'team' : state.tab;
   useEffect(() => {
@@ -41,7 +43,7 @@ function Shell() {
   return (
     <div className="app">
       <main className="main">
-        {tab === 'team' && <Team pendingImport={pendingImport} clearPending={() => { setPendingImport(null); set((s) => ({ ...s, tab: 'team' })); }} />}
+        {tab === 'team' && <Team syncNow={syncNow} pendingImport={pendingImport} clearPending={() => { setPendingImport(null); set((s) => ({ ...s, tab: 'team' })); }} />}
         {tab === 'plan' && <PlanScreen />}
         {tab === 'live' && <Live />}
         {tab === 'summary' && <Summary />}

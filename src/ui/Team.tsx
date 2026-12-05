@@ -3,6 +3,7 @@ import { DEFAULT_SETTINGS, type Player, type Settings, type Spot, type Tier } fr
 import { uid, useStore } from '../store';
 import { Sheet, SpotGroupPicker, spotsText } from './common';
 import { ImportSheet } from './ImportSheet';
+import { ShareSheet } from './ShareSheet';
 
 const SAMPLE: Omit<Player, 'id'>[] = [
   { name: 'Ava', number: '3', primarySpot: 1, secondarySpots: [2] },
@@ -16,11 +17,20 @@ const SAMPLE: Omit<Player, 'id'>[] = [
   { name: 'Iris', number: '33', primarySpot: 5, secondarySpots: [4] },
 ];
 
-export function Team({ pendingImport, clearPending }: { pendingImport?: string | null; clearPending?: () => void }) {
+export function Team({
+  pendingImport,
+  clearPending,
+  syncNow,
+}: {
+  pendingImport?: string | null;
+  clearPending?: () => void;
+  syncNow: () => Promise<void>;
+}) {
   const { state, set } = useStore();
   const [editing, setEditing] = useState<Player | 'new' | null>(null);
   const [showSettings, setShowSettings] = useState(false);
   const [showImport, setShowImport] = useState(false);
+  const [showShare, setShowShare] = useState(false);
   const roster = [...state.roster].sort((a, b) => Number(a.number) - Number(b.number) || a.name.localeCompare(b.name));
 
   const save = (p: Player) =>
@@ -35,6 +45,9 @@ export function Team({ pendingImport, clearPending }: { pendingImport?: string |
       <div className="screen-head">
         <h1>Team</h1>
         <div className="btn-row">
+          <button className={`btn small ${state.team.code ? (state.team.error ? 'hot' : 'go') : 'ghost'}`} onClick={() => setShowShare(true)}>
+            {state.team.code ? 'Shared' : 'Share'}
+          </button>
           <button className="btn ghost small" onClick={() => setShowImport(true)}>
             Import
           </button>
@@ -93,6 +106,7 @@ export function Team({ pendingImport, clearPending }: { pendingImport?: string |
           }}
         />
       )}
+      {showShare && <ShareSheet onClose={() => setShowShare(false)} syncNow={syncNow} />}
       {showSettings && (
         <SettingsSheet
           settings={state.settings}
