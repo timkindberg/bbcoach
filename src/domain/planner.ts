@@ -1,0 +1,440 @@
+import { SPOTS, type Lineup, type Plan, type PlanWarning, type Player, type Settings, type Shift, type Spot } from './types';
+
+export interface ShiftSlot {
+  half: number;
+  startMin: number;
+  durationMin: number;
+  /** A lineup that must not be changed (already played, or the current shift during a re-plan). */
+  locked?: Lineup;
+}
+
+export interface Availability {
+  /** First shift index (inclusive) the player can play. */
+  from?: number;
+  /** Shift index (exclusive) from which the player can no longer play (fouled out, injured, left). */
+  until?: number;
+}
+
+export interface PlanInput {
+  /** Players who are (or will be) at the game. */
+  players: Player[];
+  settings: Settings;
+  /** Defaults to makeShiftSlots(settings). */
+  shifts?: ShiftSlot[];
+  /** Minutes already played before the first shift in `shifts` (used for live re-plans). */
+  baseMinutes?: Record<string, number>;
+  /** Consecutive shifts already sat before the first shift in `shifts`. */
+  initialSits?: Record<string, number>;
+  availability?: Record<string, Availability>;
+  seed?: number;
+}
+
+export interface PlanResult {
+  plan: Plan;
+  warnings: PlanWarning[];
+  /** Projected total minutes per player (base + planned). */
+  minutes: Record<string, number>;
+}
+
+// Weights, in the league's priority order. Each is large enough that a lower rule never
+// outweighs a higher one in realistic rosters.
+const W_MIN = 1_000_000; // per minute under the minimum
+const W_SPOT1 = 100_000; // shift without a spot-1 player at spot 1
+const W_UNLISTED = 1_000; // player on a spot they don't list
+const W_NEIGHBOUR = 600; // ...but it's a neighbouring spot (wing<->wing, low<->low)
+const W_SECONDARY = 1; // prefer primary over secondary spots
+const W_EVEN = 10; // per squared minute away from the mean
+const W_TIER = 4; // per squared tier point away from the average shift
+const W_SIT = 3; // per shift beyond the consecutive-sit limit
+
+const NEIGHBOUR: Record<Spot, Spot | null> = { 1: null, 2: 3, 3: 2, 4: 5, 5: 4 };
+
+export function lists(player: Player, spot: Spot): boolean {
+  return player.primarySpot === spot || player.secondarySpots.includes(spot);
+}
+
+export function makeShiftSlots(settings: Settings): ShiftSlot[] {
+  const slots: ShiftSlot[] = [];
+  const dur = settings.halfMinutes / settings.shiftsPerHalf;
+  for (let h = 0; h < settings.halves; h++) {
+    for (let i = 0; i < settings.shiftsPerHalf; i++) {
+      slots.push({ half: h, startMin: round3(i * dur), durationMin: round3(dur) });
+    }
+  }
+  return slots;
+}
+
+function round3(n: number) {
+  return Math.round(n * 1000) / 1000;
+}
+
+function isAvailable(input: PlanInput, id: string, shift: number): boolean {
+  const a = input.availability?.[id];
+  return (a?.from ?? 0) <= shift && shift < (a?.until ?? Infinity);
+}
+
+function spotCost(player: Player, spot: Spot): number {
+  if (player.primarySpot === spot) return 0;
+  if (player.secondarySpots.includes(spot)) return W_SECONDARY;
+  if (spot === 1) return W_SPOT1;
+  const n = NEIGHBOUR[spot];
+  if (n && lists(player, n)) return W_NEIGHBOUR;
+  return W_UNLISTED;
+}
+
+// All 120 orderings of the five spots.
+const PERMS: Spot[][] = (() => {
+  const out: Spot[][] = [];
+  const rec = (rest: Spot[], acc: Spot[]) => {
+    if (!rest.length) out.push(acc);
+    rest.forEach((s, i) => rec([...rest.slice(0, i), ...rest.slice(i + 1)], [...acc, s]));
+  };
+  rec(SPOTS, []);
+  return out;
+})();
+
+/** Best spot for each player in a group of up to 5 (exhaustive). */
+export function assignSpots(group: Player[]): { lineup: Lineup; cost: number } {
+  let best: Spot[] = PERMS[0];
+  let bestCost = Infinity;
+  for (const perm of PERMS) {
+    let c = 0;
+    for (let j = 0; j < group.length; j++) c += spotCost(group[j], perm[j]);
+    // An empty spot 1 (short-handed) is as bad as a non-guard there.
+    if (group.length < 5 && !perm.slice(0, group.length).includes(1)) c += W_SPOT1;
+    if (c < bestCost) {
+      bestCost = c;
+      best = perm;
+    }
+  }
+  const lineup: Lineup = { 1: null, 2: null, 3: null, 4: null, 5: null };
+  group.forEach((pl, j) => (lineup[best[j]] = pl.id));
+  return { lineup, cost: bestCost };
+}
+
+function mulberry32(seed: number) {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+export function planGame(input: PlanInput): PlanResult {
+  const { players, settings } = input;
+  const slots = input.shifts ?? makeShiftSlots(settings);
+  const n = players.length;
+  const S = slots.length;
+  const idx = new Map(players.map((p, i) => [p.id, i]));
+  const base = players.map((p) => input.baseMinutes?.[p.id] ?? 0);
+  const avail = slots.map((_, s) => players.map((p) => isAvailable(input, p.id, s)));
+  const size = slots.map((_, s) => Math.min(settings.onCourt, avail[s].filter(Boolean).length));
+  const lockedSets: (number[] | null)[] = slots.map((slot) =>
+    slot.locked
+      ? Object.values(slot.locked)
+          .filter((id): id is string => !!id && idx.has(id))
+          .map((id) => idx.get(id)!)
+      : null,
+  );
+  const free = slots.map((_, s) => s).filter((s) => !lockedSets[s]);
+
+  // The most a player could possibly play, so we never chase an impossible minimum.
+  const reachable = players.map((_, p) => {
+    let m = base[p];
+    slots.forEach((slot, s) => {
+      if (lockedSets[s] ? lockedSets[s]!.includes(p) : avail[s][p]) m += slot.durationMin;
+    });
+    return m;
+  });
+  const target = reachable.map((r) => Math.min(settings.minMinutes, r));
+  const active = players.map((_, p) => free.some((s) => avail[s][p]));
+  const tierOf = players.map((p) => p.tier ?? 2);
+  const avgTier = tierOf.reduce((a, b) => a + b, 0) / Math.max(1, n);
+
+  const assignCache = new Map<string, { lineup: Lineup; cost: number }>();
+  const assign = (set: number[]) => {
+    const key = [...set].sort((a, b) => a - b).join(',');
+    let hit = assignCache.get(key);
+    if (!hit) {
+      hit = assignSpots(set.map((i) => players[i]));
+      assignCache.set(key, hit);
+    }
+    return hit;
+  };
+
+  const cost = (sets: number[][]): number => {
+    let c = 0;
+    const mins = base.slice();
+    for (let s = 0; s < S; s++) {
+      for (const p of sets[s]) mins[p] += slots[s].durationMin;
+      if (!lockedSets[s]) {
+        c += assign(sets[s]).cost;
+        if (sets[s].length === settings.onCourt) {
+          let t = 0;
+          for (const p of sets[s]) t += tierOf[p];
+          const d = t - avgTier * settings.onCourt;
+          c += W_TIER * d * d;
+        }
+      }
+    }
+    let sum = 0;
+    let cnt = 0;
+    for (let p = 0; p < n; p++) {
+      if (mins[p] < target[p]) c += W_MIN * (target[p] - mins[p]);
+      if (active[p]) {
+        sum += mins[p];
+        cnt++;
+      }
+    }
+    const mean = cnt ? sum / cnt : 0;
+    for (let p = 0; p < n; p++) if (active[p]) c += W_EVEN * (mins[p] - mean) ** 2;
+    // Consecutive sits within each player's availability window.
+    for (let p = 0; p < n; p++) {
+      let run = input.initialSits?.[players[p].id] ?? 0;
+      for (let s = 0; s < S; s++) {
+        if (!avail[s][p]) {
+          run = 0;
+          continue;
+        }
+        if (sets[s].includes(p)) run = 0;
+        else if (++run > settings.maxConsecutiveSits) c += W_SIT;
+      }
+    }
+    return c;
+  };
+
+  // Greedy start: fill each shift with whoever has played least, preferring long sitters and spot-1 coverage.
+  const greedy = (): number[][] => {
+    const mins = base.slice();
+    const sits = players.map((p) => input.initialSits?.[p.id] ?? 0);
+    const sets: number[][] = [];
+    for (let s = 0; s < S; s++) {
+      let set: number[];
+      if (lockedSets[s]) set = lockedSets[s]!;
+      else {
+        const cands = players.map((_, p) => p).filter((p) => avail[s][p]);
+        cands.sort((a, b) => mins[a] - mins[b] || sits[b] - sits[a] || a - b);
+        set = cands.slice(0, size[s]);
+        if (!set.some((p) => lists(players[p], 1))) {
+          const pg = cands.find((p) => lists(players[p], 1) && !set.includes(p));
+          if (pg !== undefined && set.length) set[set.length - 1] = pg;
+        }
+      }
+      for (let p = 0; p < n; p++) {
+        if (set.includes(p)) {
+          mins[p] += slots[s].durationMin;
+          sits[p] = 0;
+        } else sits[p]++;
+      }
+      sets.push(set);
+    }
+    return sets;
+  };
+
+  const rand = mulberry32(input.seed ?? 12345);
+  const pick = <T,>(arr: T[]) => arr[Math.floor(rand() * arr.length)];
+
+  const localSearch = (start: number[][], iters: number): { sets: number[][]; c: number } => {
+    const sets = start.map((x) => x.slice());
+    let c = cost(sets);
+    for (let it = 0; it < iters && free.length; it++) {
+      const s = pick(free);
+      if (rand() < 0.6) {
+        // Swap a court player with an available bench player in one shift.
+        const bench = players.map((_, p) => p).filter((p) => avail[s][p] && !sets[s].includes(p));
+        if (!bench.length || !sets[s].length) continue;
+        const i = Math.floor(rand() * sets[s].length);
+        const old = sets[s][i];
+        sets[s][i] = pick(bench);
+        const nc = cost(sets);
+        if (nc <= c) c = nc;
+        else sets[s][i] = old;
+      } else {
+        // Trade shifts between two players (keeps their minutes unchanged).
+        const t = pick(free);
+        if (t === s) continue;
+        const aOpts = sets[s].filter((p) => !sets[t].includes(p) && avail[t][p]);
+        const bOpts = sets[t].filter((p) => !sets[s].includes(p) && avail[s][p]);
+        if (!aOpts.length || !bOpts.length) continue;
+        const a = pick(aOpts);
+        const b = pick(bOpts);
+        const ia = sets[s].indexOf(a);
+        const ib = sets[t].indexOf(b);
+        sets[s][ia] = b;
+        sets[t][ib] = a;
+        const nc = cost(sets);
+        if (nc <= c) c = nc;
+        else {
+          sets[s][ia] = a;
+          sets[t][ib] = b;
+        }
+      }
+    }
+    return { sets, c };
+  };
+
+  const start = greedy();
+  let best = localSearch(start, 6000);
+  for (let r = 0; r < 5; r++) {
+    // Restart from a perturbed copy of the best so far.
+    const perturbed = best.sets.map((set, s) => {
+      if (lockedSets[s]) return set;
+      const cands = players.map((_, p) => p).filter((p) => avail[s][p]);
+      const copy = set.slice();
+      for (let k = 0; k < 2; k++) {
+        const bench = cands.filter((p) => !copy.includes(p));
+        if (bench.length && copy.length) copy[Math.floor(rand() * copy.length)] = pick(bench);
+      }
+      return copy;
+    });
+    const cand = localSearch(perturbed, 4000);
+    if (cand.c < best.c) best = cand;
+  }
+
+  const shifts: Shift[] = slots.map((slot, s) => ({
+    half: slot.half,
+    startMin: slot.startMin,
+    durationMin: slot.durationMin,
+    lineup: slot.locked ? { ...slot.locked } : assign(best.sets[s]).lineup,
+  }));
+  const plan: Plan = { shifts };
+  return { plan, ...validatePlan(input, plan) };
+}
+
+export function shiftLabel(shift: Pick<Shift, 'half' | 'startMin'>): string {
+  const m = Math.floor(shift.startMin);
+  const sec = Math.round((shift.startMin - m) * 60);
+  return `H${shift.half + 1} ${m}:${String(sec).padStart(2, '0')}`;
+}
+
+export function lineupIds(lineup: Lineup): string[] {
+  return SPOTS.map((s) => lineup[s]).filter((x): x is string => !!x);
+}
+
+/** Check a plan (generated or hand-edited) against the rules. Never throws or blocks. */
+export function validatePlan(input: PlanInput, plan: Plan): { warnings: PlanWarning[]; minutes: Record<string, number> } {
+  const { players, settings } = input;
+  const byId = new Map(players.map((p) => [p.id, p]));
+  const name = (id: string) => byId.get(id)?.name ?? 'Unknown player';
+  const warnings: PlanWarning[] = [];
+  const minutes: Record<string, number> = {};
+  const reachable: Record<string, number> = {};
+  for (const p of players) {
+    minutes[p.id] = input.baseMinutes?.[p.id] ?? 0;
+    reachable[p.id] = minutes[p.id];
+  }
+
+  // Spots nobody present lists.
+  for (const spot of SPOTS) {
+    if (players.length && !players.some((p) => lists(p, spot))) {
+      warnings.push({
+        code: 'nobody-lists-spot',
+        level: 'low',
+        message: `Nobody here lists spot ${spot}. Someone will have to fill in there.`,
+      });
+    }
+  }
+  const pgs = players.filter((p) => lists(p, 1));
+  if (pgs.length === 1) {
+    warnings.push({
+      code: 'spot1-overload',
+      level: 'low',
+      playerId: pgs[0].id,
+      message: `Only ${pgs[0].name} can play spot 1, so ${pgs[0].name} is planned for every shift. Add spot 1 as a secondary spot for someone to give ${pgs[0].name} a rest.`,
+    });
+  }
+
+  plan.shifts.forEach((shift, s) => {
+    const label = shiftLabel(shift);
+    const ids = lineupIds(shift.lineup);
+    const seen = new Set<string>();
+    for (const id of ids) {
+      if (seen.has(id)) {
+        warnings.push({ code: 'duplicate', level: 'high', shift: s, playerId: id, message: `${label}: ${name(id)} is listed twice.` });
+      }
+      seen.add(id);
+    }
+    for (const id of seen) {
+      if (!byId.has(id) || !isAvailable(input, id, s)) {
+        warnings.push({ code: 'unavailable', level: 'high', shift: s, playerId: id, message: `${label}: ${name(id)} isn't available.` });
+      }
+      if (id in minutes) minutes[id] += shift.durationMin;
+    }
+    const isLocked = input.shifts?.[s]?.locked;
+    for (const p of players) {
+      if (isLocked ? seen.has(p.id) : isAvailable(input, p.id, s)) reachable[p.id] += shift.durationMin;
+    }
+    const availableCount = players.filter((p) => isAvailable(input, p.id, s)).length;
+    if (seen.size < Math.min(settings.onCourt, availableCount)) {
+      warnings.push({ code: 'short-handed', level: 'high', shift: s, message: `${label}: only ${seen.size} on court.` });
+    } else if (availableCount < settings.onCourt) {
+      warnings.push({ code: 'short-handed', level: 'high', shift: s, message: `${label}: only ${availableCount} players available.` });
+    }
+
+    const pg = shift.lineup[1] ? byId.get(shift.lineup[1]) : undefined;
+    if (!pg || !lists(pg, 1)) {
+      warnings.push({ code: 'no-spot1', level: 'high', shift: s, message: `${label}: nobody who plays spot 1 is at the top.` });
+    }
+    for (const spot of SPOTS) {
+      const id = shift.lineup[spot];
+      const p = id ? byId.get(id) : undefined;
+      if (p && !lists(p, spot)) {
+        warnings.push({
+          code: 'unlisted-spot',
+          level: 'low',
+          shift: s,
+          playerId: p.id,
+          message: `${label}: ${p.name} is at spot ${spot}, which isn't one of their spots.`,
+        });
+      }
+    }
+  });
+
+  for (const p of players) {
+    if (reachable[p.id] < settings.minMinutes) {
+      warnings.push({
+        code: 'min-unreachable',
+        level: 'high',
+        playerId: p.id,
+        message: `${p.name} can reach at most ${fmtMin(reachable[p.id])} min, under the ${settings.minMinutes}-minute minimum.`,
+      });
+    } else if (minutes[p.id] < settings.minMinutes) {
+      warnings.push({
+        code: 'min-minutes',
+        level: 'high',
+        playerId: p.id,
+        message: `${p.name} is planned for ${fmtMin(minutes[p.id])} min, under the ${settings.minMinutes}-minute minimum.`,
+      });
+    }
+
+    let run = input.initialSits?.[p.id] ?? 0;
+    let flagged = false;
+    plan.shifts.forEach((shift, s) => {
+      if (!isAvailable(input, p.id, s)) {
+        run = 0;
+        return;
+      }
+      if (lineupIds(shift.lineup).includes(p.id)) run = 0;
+      else if (++run > settings.maxConsecutiveSits && !flagged) {
+        flagged = true;
+        warnings.push({
+          code: 'long-sit',
+          level: 'low',
+          playerId: p.id,
+          shift: s,
+          message: `${p.name} sits ${run} shifts in a row (through ${shiftLabel(shift)}).`,
+        });
+      }
+    });
+  }
+
+  return { warnings, minutes };
+}
+
+export function fmtMin(m: number): string {
+  const r = Math.round(m * 2) / 2;
+  return Number.isInteger(r) ? String(r) : r.toFixed(1);
+}
