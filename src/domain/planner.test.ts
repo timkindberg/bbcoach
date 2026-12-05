@@ -335,3 +335,48 @@ describe('validatePlan (manual edits)', () => {
     expect(res.warnings.some((w) => w.code === 'long-sit' && w.playerId === 'ava' && w.level === 'low')).toBe(true);
   });
 });
+
+describe('closing lineup', () => {
+  const players = roster(10);
+  const closing = { 1: 'ava', 2: 'ben', 3: 'cal', 4: 'gus', 5: 'eli' } as const;
+  const input: PlanInput = { players, settings: S, closing };
+  const { plan, minutes, warnings } = planGame(input);
+
+  it("puts the closing five on court in the last shift, on the coach's spots", () => {
+    expect(plan.shifts[7].lineup).toEqual(closing);
+    expect(warnings.some((w) => w.code === 'closing')).toBe(false);
+  });
+
+  it('still gets everyone to the minimum and keeps the plan sound', () => {
+    expectSoundPlan(input, plan);
+    for (const pl of players) expect(minutes[pl.id]).toBeGreaterThanOrEqual(10);
+  });
+
+  it('fills in around a closing player who fouled out', () => {
+    const res = planGame({ ...input, availability: { gus: { until: 6 } } });
+    const last = onCourt(res.plan, 7);
+    expect(last).not.toContain('gus');
+    for (const id of ['ava', 'ben', 'cal', 'eli']) expect(last).toContain(id);
+  });
+
+  it('warns when a manual edit drops a closing player from the last shift', () => {
+    const edited: Plan = structuredClone(plan);
+    edited.shifts[7].lineup[2] = players.find((x) => !Object.values(closing).includes(x.id as never))!.id;
+    expect(validatePlan(input, edited).warnings.some((w) => w.code === 'closing' && w.level === 'low')).toBe(true);
+  });
+});
+
+describe('opening (starting) lineup', () => {
+  const players = roster(10);
+  const opening = { 1: 'jo', 2: 'fay', 3: 'hal', 4: 'dee', 5: 'ivy' } as const;
+  const closing = { 1: 'ava', 2: 'ben', 3: 'cal', 4: 'gus', 5: 'eli' } as const;
+  const input: PlanInput = { players, settings: S, opening, closing };
+  const { plan, minutes } = planGame(input);
+
+  it('starts with the opening five and ends with the closing five', () => {
+    expect(plan.shifts[0].lineup).toEqual(opening);
+    expect(plan.shifts[7].lineup).toEqual(closing);
+    expectSoundPlan(input, plan);
+    for (const pl of players) expect(minutes[pl.id]).toBeGreaterThanOrEqual(10);
+  });
+});

@@ -62,7 +62,8 @@ export type WarningCode =
   | 'long-sit'
   | 'short-handed'
   | 'unavailable'
-  | 'duplicate';
+  | 'duplicate'
+  | 'closing';
 
 export interface PlanWarning {
   code: WarningCode;

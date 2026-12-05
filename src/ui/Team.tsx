@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { DEFAULT_SETTINGS, type Player, type Settings, type Spot, type Tier } from '../domain/types';
 import { uid, useStore } from '../store';
 import { Sheet, SpotGroupPicker, spotsText } from './common';
+import { ImportSheet } from './ImportSheet';
 
 const SAMPLE: Omit<Player, 'id'>[] = [
   { name: 'Ava', number: '3', primarySpot: 1, secondarySpots: [2] },
@@ -15,10 +16,11 @@ const SAMPLE: Omit<Player, 'id'>[] = [
   { name: 'Iris', number: '33', primarySpot: 5, secondarySpots: [4] },
 ];
 
-export function Team() {
+export function Team({ pendingImport, clearPending }: { pendingImport?: string | null; clearPending?: () => void }) {
   const { state, set } = useStore();
   const [editing, setEditing] = useState<Player | 'new' | null>(null);
   const [showSettings, setShowSettings] = useState(false);
+  const [showImport, setShowImport] = useState(false);
   const roster = [...state.roster].sort((a, b) => Number(a.number) - Number(b.number) || a.name.localeCompare(b.name));
 
   const save = (p: Player) =>
@@ -32,9 +34,14 @@ export function Team() {
     <div className="screen scroll">
       <div className="screen-head">
         <h1>Team</h1>
-        <button className="btn ghost" onClick={() => setShowSettings(true)}>
-          League rules
-        </button>
+        <div className="btn-row">
+          <button className="btn ghost small" onClick={() => setShowImport(true)}>
+            Import
+          </button>
+          <button className="btn ghost small" onClick={() => setShowSettings(true)}>
+            Rules
+          </button>
+        </div>
       </div>
       {roster.length === 0 && (
         <div className="empty">
@@ -77,6 +84,15 @@ export function Team() {
           }}
         />
       )}
+      {(showImport || pendingImport) && (
+        <ImportSheet
+          initialText={pendingImport ?? undefined}
+          onClose={() => {
+            setShowImport(false);
+            clearPending?.();
+          }}
+        />
+      )}
       {showSettings && (
         <SettingsSheet
           settings={state.settings}
@@ -114,7 +130,7 @@ function PlayerEditor(props: {
             name: name.trim(),
             number: number.trim(),
             primarySpot: primary,
-            secondarySpots: secondary.filter((s) => s !== primary).sort(),
+            secondarySpots: secondary.filter((s) => s !== primary),
             tier,
           });
         }}

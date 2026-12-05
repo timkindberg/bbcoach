@@ -126,7 +126,7 @@ export function Live() {
   };
 
   const doReplan = () => {
-    const res = replan(roster, game, settings, Date.now());
+    const res = replan(roster, game, settings, Date.now(), state.closing);
     act((g) => ({ ...g, plan: res.plan, needsReplan: undefined }));
     const high = res.warnings.filter((w) => w.level === 'high');
     setToast(high.length ? `Re-planned. ⚠ ${high[0].message}` : 'Re-planned the rest of the game.');

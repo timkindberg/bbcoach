@@ -256,23 +256,23 @@ export function presentPlayers(roster: Player[], g: Game): Player[] {
 }
 
 /** Planner input for a pre-game plan: present players, with late ones arriving at halftime. */
-export function pregameInput(roster: Player[], g: Game, settings: Settings) {
+export function pregameInput(roster: Player[], g: Game, settings: Settings, closing?: Lineup | null, opening?: Lineup | null) {
   const players = presentPlayers(roster, g);
   const availability = Object.fromEntries(
     players.filter((p) => g.attendance[p.id] === 'late').map((p) => [p.id, { from: settings.shiftsPerHalf }]),
   );
-  return { players, settings, availability };
+  return { players, settings, availability, closing, opening };
 }
 
-export function pregamePlan(roster: Player[], g: Game, settings: Settings) {
-  return planGame(pregameInput(roster, g, settings));
+export function pregamePlan(roster: Player[], g: Game, settings: Settings, closing?: Lineup | null, opening?: Lineup | null) {
+  return planGame(pregameInput(roster, g, settings, closing, opening));
 }
 
 /**
  * Re-plan the rest of the game from what actually happened: real minutes played, the current
  * lineup kept for the rest of its shift, and only players who can still play.
  */
-export function replan(roster: Player[], g: Game, settings: Settings, now: number) {
+export function replan(roster: Player[], g: Game, settings: Settings, now: number, closing?: Lineup | null) {
   const plan = g.plan ?? { shifts: makeShiftSlots(settings).map((s) => ({ ...s, lineup: emptyLineup() })) };
   const elapsedMin = halfElapsed(g, now) / 60000;
   const players = roster.filter((p) => canPlay(g, p.id));
@@ -292,7 +292,7 @@ export function replan(roster: Player[], g: Game, settings: Settings, now: numbe
       .filter((p) => g.attendance[p.id] === 'late' && g.half === 0)
       .map((p) => [p.id, { from: firstLaterHalf < 0 ? slots.length : firstLaterHalf }]),
   );
-  const result = planGame({ players, settings, shifts: slots, baseMinutes, availability });
+  const result = planGame({ players, settings, shifts: slots, baseMinutes, availability, closing });
   const newFuture = result.plan.shifts.slice(slots.length - future.length);
   const shifts = [...plan.shifts.slice(0, g.appliedShift + 1), ...newFuture];
   return { plan: { shifts }, warnings: result.warnings, minutes: result.minutes };

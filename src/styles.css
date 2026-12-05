@@ -1083,3 +1083,72 @@ table.summary {
     animation: none;
   }
 }
+
+/* ---------- lineups / import ---------- */
+
+.lineups {
+  background: var(--surface);
+  border-radius: 12px;
+  padding: 4px 12px 10px;
+  margin: 10px 0;
+}
+
+.lineups summary {
+  min-height: var(--tap);
+  display: flex;
+  align-items: center;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.lineup-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.lineup-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.lineup-spot-name {
+  width: 7.5em;
+  font-size: 14px;
+  color: var(--muted);
+}
+
+.lineup-row select {
+  flex: 1;
+  min-width: 0;
+  height: 44px;
+  border-radius: 10px;
+  border: 2px solid var(--line);
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-size: 16px;
+  padding: 0 8px;
+}
+
+textarea.paste {
+  width: 100%;
+  min-height: 160px;
+  border-radius: 10px;
+  border: 2px solid var(--line);
+  background: var(--bg);
+  color: var(--text);
+  font: 13px ui-monospace, Menlo, monospace;
+  padding: 8px;
+}
+
+.btn-row {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.btn-row .btn {
+  flex: 1;
+}
