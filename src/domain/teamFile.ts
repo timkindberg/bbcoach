@@ -1,4 +1,4 @@
-import { SPOTS, type Lineup, type Player, type Spot, type Tier } from './types';
+import { SPOTS, type Lineup, type Player, type Spot, type Tier } from './types.js';
 
 /**
  * Portable team format for import/export (paste box or #import= link).

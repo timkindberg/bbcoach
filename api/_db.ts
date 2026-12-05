@@ -1,4 +1,5 @@
-import { createClient, type Client } from '@libsql/client';
+// The web client talks to Turso over HTTP: no native binary to bundle in the serverless function.
+import { createClient, type Client } from '@libsql/client/web';
 
 let client: Client | null | undefined;
 

@@ -1,5 +1,5 @@
-import { lineupIds, makeShiftSlots, planGame, type ShiftSlot } from './planner';
-import { SPOTS, type Lineup, type Plan, type Player, type Settings, type Spot } from './types';
+import { lineupIds, makeShiftSlots, planGame, type ShiftSlot } from './planner.js';
+import { SPOTS, type Lineup, type Plan, type Player, type Settings, type Spot } from './types.js';
 
 export type Attendance = 'present' | 'late' | 'absent';
 export type StatKey = 'defl' | 'reb' | 'ast';

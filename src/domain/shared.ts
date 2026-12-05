@@ -1,5 +1,5 @@
-import type { SummaryRow } from './game';
-import type { Lineup, Player, Settings } from './types';
+import type { SummaryRow } from './game.js';
+import type { Lineup, Player, Settings } from './types.js';
 
 /**
  * Team data shared between coaches' phones. Each piece carries its own last-changed time
