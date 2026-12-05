@@ -12,7 +12,7 @@ npm run build     # type-check and build the PWA into dist/
 npm run preview   # serve the built app
 ```
 
-Host `dist/` on any static host (GitHub Pages, Netlify, etc.), open it on your phone once while online, then "Add to Home Screen". After that it works with no connection.
+Every push to `main` builds, tests and deploys to GitHub Pages via `.github/workflows/deploy.yml` (one-time setup: repo Settings → Pages → Source: GitHub Actions). Or host `dist/` on any static host, open it on your phone once while online, then "Add to Home Screen". After that it works with no connection.
 
 ## Screens
 
