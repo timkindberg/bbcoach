@@ -1,4 +1,4 @@
-import { SPOTS, type Lineup, type Plan, type PlanWarning, type Player, type Settings, type Shift, type Spot } from './types';
+import { SPOTS, type Lineup, type Plan, type PlanWarning, type Player, type Settings, type Shift, type Spot } from './types.js';
 
 export interface ShiftSlot {
   half: number;

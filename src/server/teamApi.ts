@@ -1,5 +1,5 @@
 import type { Client } from '@libsql/client';
-import { emptyDoc, isSharedDoc, mergeDocs, type SharedDoc } from '../domain/shared';
+import { emptyDoc, isSharedDoc, mergeDocs, type SharedDoc } from '../domain/shared.js';
 
 const MAX_BYTES = 512 * 1024;
 const ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'; // no 0/O, 1/I/L
@@ -62,7 +62,11 @@ async function readDoc(req: Request): Promise<SharedDoc | Response> {
 }
 
 /** POST /api/team/create  { doc } -> { code, doc } */
-export async function handleCreate(req: Request, db: Client | null): Promise<Response> {
+export function handleCreate(req: Request, db: Client | null): Promise<Response> {
+  return guard(() => create(req, db));
+}
+
+async function create(req: Request, db: Client | null): Promise<Response> {
   if (!db) return notConfigured();
   if (req.method !== 'POST') return json({ error: 'Method not allowed.' }, 405);
   const doc = await readDoc(req);
@@ -81,7 +85,11 @@ export async function handleCreate(req: Request, db: Client | null): Promise<Res
 }
 
 /** POST /api/team/sync  header x-team-code, { doc } -> { doc } (merged) */
-export async function handleSync(req: Request, db: Client | null): Promise<Response> {
+export function handleSync(req: Request, db: Client | null): Promise<Response> {
+  return guard(() => sync(req, db));
+}
+
+async function sync(req: Request, db: Client | null): Promise<Response> {
   if (!db) return notConfigured();
   if (req.method !== 'POST') return json({ error: 'Method not allowed.' }, 405);
   const code = req.headers.get('x-team-code') ?? '';
@@ -105,6 +113,16 @@ export async function handleSync(req: Request, db: Client | null): Promise<Respo
     if (res.rowsAffected === 1) return json({ doc: merged });
   }
   return json({ error: 'The team is busy. Try again.' }, 409);
+}
+
+async function guard(fn: () => Promise<Response>): Promise<Response> {
+  try {
+    return await fn();
+  } catch (e) {
+    schemaReady = null; // retry schema setup next time
+    console.error('team api error', e);
+    return json({ error: `Server error: ${(e as Error)?.message ?? 'unknown'}` }, 500);
+  }
 }
 
 function notConfigured() {

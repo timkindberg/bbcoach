@@ -1,4 +1,4 @@
-import type { Plan, Spot } from './types';
+import type { Plan, Spot } from './types.js';
 
 export type Cell = { shift: number; spot: Spot } | { shift: number; bench: string };
 
