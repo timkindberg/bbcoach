@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
   addFoul, addStat, adjustClock, applyShift, endHalf, ensurePlayer, halfElapsed, minuteStatus, moveSpot,
-  nextShiftIndex, playedMs, remainingGameMs, replan, setAttendance, setOut, setPlayedMinutes, shiftTarget, spotOf,
+  nextShiftIndex, playedMs, remainingGameMs, replan, setAttendance, setOut, setPlayedMinutes, shiftTarget, spotOf, streakMs,
   subChanges, subIn, toggleClock, useTimeout, STAT_LABELS, type MinuteStatus, type StatKey,
 } from '../domain/game';
 import { fmtMin, lineupIds, lists, shiftLabel } from '../domain/planner';
@@ -67,13 +67,15 @@ export function Live() {
   const status = (id: string): MinuteStatus => minuteStatus(playedMs(game, id, now), remaining, settings);
   const final = game.phase === 'final';
 
+  // Before the ball goes up in a half, just show who takes the floor: no OUT/IN marks yet.
+  const preTip = !final && !running && game.halfElapsedMs === 0;
   const nextIdx = nextShiftIndex(game);
   const nextShift = nextIdx !== null ? game.plan!.shifts[nextIdx] : null;
   const changes = nextIdx !== null ? subChanges(game, nextIdx) : [];
   const target = nextIdx !== null ? shiftTarget(game, nextIdx) : null;
   const targetIds = target ? lineupIds(target) : [];
-  const goingOut = new Set(courtIds.filter((id) => target && !targetIds.includes(id)));
-  const comingIn = new Map(changes.filter((c) => c.in && !c.inFrom).map((c) => [c.in!, c.spot]));
+  const goingOut = new Set(preTip ? [] : courtIds.filter((id) => target && !targetIds.includes(id)));
+  const comingIn = new Map(preTip ? [] : changes.filter((c) => c.in && !c.inFrom).map((c) => [c.in!, c.spot]));
   // Time until the next sub: negative when it's late. Next half's first shift is due at the break.
   const dueInMs = nextShift
     ? nextShift.half > game.half
@@ -95,6 +97,24 @@ export function Live() {
       if (!!game.players[a.id]?.out !== !!game.players[b.id]?.out) return game.players[a.id]?.out ? 1 : -1;
       return playedMs(game, a.id, now) - playedMs(game, b.id, now);
     });
+
+  // Like-for-like sub suggestions for a half-made manual sub.
+  const mins = (ms: number) => fmtMin(ms / 60000);
+  const canSub = (p: Player) => !game.players[p.id]?.out && !(game.attendance[p.id] === 'late' && game.half === 0);
+  const selSpot = mode === 'sub' && sel && 'spot' in sel ? sel.spot : null;
+  const selBench = mode === 'sub' && sel && 'bench' in sel ? byId.get(sel.bench) : undefined;
+  const bestBench =
+    selSpot !== null
+      ? bench
+          .filter(canSub)
+          .map((p) => ({ id: p.id, score: fit(p, selSpot) * 1e9 + streakMs(game, p.id, now) * 10 - playedMs(game, p.id, now) / 1000 }))
+          .sort((a, b) => b.score - a.score)[0]?.id
+      : undefined;
+  const bestSpot = selBench
+    ? SPOTS.filter((s) => game.court[s] && !game.players[game.court[s]!]?.out)
+        .map((s) => ({ s, score: fit(selBench, s) * 1e9 + streakMs(game, game.court[s]!, now) }))
+        .sort((a, b) => b.score - a.score)[0]?.s
+    : undefined;
 
   const tapPlayer = (id: string): boolean => {
     if (mode === 'sub') return false;
@@ -177,6 +197,10 @@ export function Live() {
           out: !!game.players[p.id]?.out,
           offSpot: !lists(p, s),
           leaving: goingOut.has(p.id),
+          starting: preTip,
+          pick: bestSpot === s,
+          dim: !!selBench && fit(selBench, s) === 0,
+          subText: selBench ? `on ${mins(streakMs(game, p.id, now))}m · ${fmtMin(playedMs(game, p.id, now) / 60000)} tot` : undefined,
         }
       : null;
   }
@@ -191,7 +215,7 @@ export function Live() {
         : sel && 'bench' in sel
           ? `${selName} in: tap who comes out`
           : sel
-            ? `${selName}: tap a bench player, or a spot to move`
+            ? `${selName} out: tap who goes in`
             : null;
 
   return (
@@ -237,6 +261,16 @@ export function Live() {
               Re-plan
             </button>
           </div>
+        </div>
+      ) : preTip ? (
+        <div className="next-card starting">
+          <div className="next-head">
+            <span className="next-title">{game.half === 0 ? 'Starting five' : `Half ${game.half + 1} starting five`}</span>
+          </div>
+          <p className="sub-same">
+            Tap Start when the ball goes up.
+            {nextShift && nextShift.half === game.half ? ` First sub at ${shiftLabel(nextShift).replace(/^H\d /, '')}.` : ''}
+          </p>
         </div>
       ) : nextShift && !final ? (
         <div className={`next-card ${dueState ?? ''}`}>
@@ -286,16 +320,22 @@ export function Live() {
           return (
             <button
               key={p.id}
-              className={`chip st-${st} ${sel && 'bench' in sel && sel.bench === p.id ? 'sel' : ''} ${ps.out || notHere ? 'out' : ''} ${inSpot ? 'queued' : ''}`}
+              className={`chip st-${st} ${sel && 'bench' in sel && sel.bench === p.id ? 'sel' : ''} ${ps.out || notHere ? 'out' : ''} ${inSpot ? 'queued' : ''} ${bestBench === p.id ? 'pick' : ''} ${selSpot !== null && fit(p, selSpot) === 0 ? 'dim' : ''}`}
               onClick={() => tapBench(p)}
             >
               <span className="chip-name">{nm(p.id)}</span>
               <span className="chip-bot">
-                {notHere ? 'tap when here' : ps.out ? (ps.out === 'fouled' ? 'FOULED OUT' : 'INJURED') : `${fmtMin(ms / 60000)}m`}
-                {!ps.out && !notHere && (st === 'warn' || st === 'danger') && <span className="need"> need {fmtMin(need)}</span>}
+                {notHere
+                  ? 'late'
+                  : ps.out
+                    ? (ps.out === 'fouled' ? 'FOULED' : 'HURT')
+                    : selSpot !== null
+                      ? `sat ${mins(streakMs(game, p.id, now))}m`
+                      : `${fmtMin(ms / 60000)}m`}
+                {selSpot === null && !ps.out && !notHere && (st === 'warn' || st === 'danger') && <span className="need"> -{fmtMin(need)}</span>}
                 {!ps.out && ps.fouls > 0 && ` F${ps.fouls}`}
-                {inSpot && <span className="in-tag">IN→{inSpot}</span>}
               </span>
+              {bestBench === p.id ? <span className="pick-chip">BEST</span> : inSpot ? <span className="in-tag">IN→{inSpot}</span> : null}
             </button>
           );
         })}
@@ -432,4 +472,15 @@ function PlayersSheet({ onClose, now }: { onClose: () => void; now: number }) {
       </ul>
     </Sheet>
   );
+}
+
+const NEIGHBOUR: Record<Spot, Spot | null> = { 1: null, 2: 3, 3: 2, 4: 5, 5: 4 };
+
+/** How well a player suits a spot: 3 primary, 2 secondary, 1 neighbouring spot, 0 not at all. */
+function fit(p: Player, s: Spot): number {
+  if (p.primarySpot === s) return 3;
+  if (p.secondarySpots.includes(s)) return 2;
+  const n = NEIGHBOUR[s];
+  if (n && (p.primarySpot === n || p.secondarySpots.includes(n))) return 1;
+  return 0;
 }

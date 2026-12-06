@@ -10,6 +10,8 @@ export interface PlayerGameState {
   fouls: number;
   out?: 'fouled' | 'injured';
   stats: Record<StatKey, number>;
+  /** Game time in the current stretch on court (or on the bench). Halftime doesn't reset it. */
+  streakMs?: number;
 }
 
 export interface Game {
@@ -71,6 +73,27 @@ export function halfElapsed(g: Game, now: number): number {
   return g.halfElapsedMs + (g.runningSince !== null ? Math.max(0, now - g.runningSince) : 0);
 }
 
+/** How long a player has been on court (if on court) or on the bench (if not) without a change. */
+export function streakMs(g: Game, id: string, now: number): number {
+  const base = g.players[id]?.streakMs ?? 0;
+  return base + (g.runningSince !== null ? Math.max(0, now - g.runningSince) : 0);
+}
+
+/** Players who went on or came off between two lineups start a new streak. */
+function resetStreaks(prev: Lineup, next: Game): Game {
+  const before = new Set(lineupIds(prev));
+  const after = new Set(lineupIds(next.court));
+  const players = { ...next.players };
+  let changed = false;
+  for (const id of new Set([...before, ...after])) {
+    if (before.has(id) !== after.has(id)) {
+      players[id] = { ...ensurePlayer(next, id), streakMs: 0 };
+      changed = true;
+    }
+  }
+  return changed ? { ...next, players } : next;
+}
+
 export function playedMs(g: Game, id: string, now: number): number {
   const base = g.players[id]?.ms ?? 0;
   if (g.runningSince === null || !lineupIds(g.court).includes(id)) return base;
@@ -82,7 +105,8 @@ export function commit(g: Game, now: number): Game {
   if (g.runningSince === null) return g;
   const delta = Math.max(0, now - g.runningSince);
   const players = { ...g.players };
-  for (const id of lineupIds(g.court)) players[id] = { ...ensurePlayer(g, id), ms: ensurePlayer(g, id).ms + delta };
+  for (const id of Object.keys(players)) players[id] = { ...players[id], streakMs: (players[id].streakMs ?? 0) + delta };
+  for (const id of lineupIds(g.court)) players[id] = { ...ensurePlayer(g, id), ms: ensurePlayer(g, id).ms + delta, streakMs: (players[id]?.streakMs ?? 0) };
   return { ...g, players, halfElapsedMs: g.halfElapsedMs + delta, runningSince: now };
 }
 
@@ -105,8 +129,16 @@ export function adjustClock(g: Game, deltaMs: number, now: number): Game {
 
 export function endHalf(g: Game, settings: Settings, now: number): Game {
   const c = { ...commit(g, now), runningSince: null };
-  if (c.half + 1 < settings.halves) return { ...c, half: c.half + 1, halfElapsedMs: 0 };
-  return { ...c, phase: 'final' };
+  if (c.half + 1 >= settings.halves) return { ...c, phase: 'final' };
+  const next: Game = { ...c, half: c.half + 1, halfElapsedMs: 0 };
+  // Put the new half's planned starting five on court, so the coach sees who goes out after the break.
+  const i = next.appliedShift + 1;
+  const shift = next.plan?.shifts[i];
+  if (shift && shift.half === next.half && shift.startMin === 0 && !next.needsReplan) {
+    const court = shiftTarget(next, i);
+    if (court) return resetStreaks(next.court, { ...next, court, appliedShift: i });
+  }
+  return next;
 }
 
 // ---------- lineup ----------
@@ -122,7 +154,7 @@ export function subIn(g: Game, benchId: string, spot: Spot, now: number): Game {
   const existing = spotOf(court, benchId);
   if (existing) court[existing] = null;
   court[spot] = benchId;
-  return advanceIfMatches({ ...c, court, players: { ...c.players, [benchId]: ensurePlayer(c, benchId) } });
+  return advanceIfMatches(resetStreaks(c.court, { ...c, court, players: { ...c.players, [benchId]: ensurePlayer(c, benchId) } }));
 }
 
 /** Move a court player to another spot, swapping with whoever is there. */
@@ -134,7 +166,7 @@ export function moveSpot(g: Game, from: Spot, to: Spot): Game {
 
 export function benchPlayer(g: Game, spot: Spot, now: number): Game {
   const c = commit(g, now);
-  return { ...c, court: { ...c.court, [spot]: null } };
+  return resetStreaks(c.court, { ...c, court: { ...c.court, [spot]: null } });
 }
 
 export function canPlay(g: Game, id: string): boolean {
@@ -200,7 +232,7 @@ export function applyShift(g: Game, index: number, now: number): Game {
   const c = commit(g, now);
   const court = shiftTarget(c, index);
   if (!court) return g;
-  return { ...c, court, appliedShift: index };
+  return resetStreaks(c.court, { ...c, court, appliedShift: index });
 }
 
 /** If the court now matches the next planned shift, count it as applied. */
@@ -259,7 +291,7 @@ export function setOut(g: Game, id: string, out: PlayerGameState['out'], now: nu
     const s = spotOf(court, id);
     if (s) court = { ...court, [s]: null };
   }
-  return { ...c, court, players: { ...c.players, [id]: { ...ps, out } }, needsReplan: out ? 'Player out' : 'Player back' };
+  return resetStreaks(c.court, { ...c, court, players: { ...c.players, [id]: { ...ps, out } }, needsReplan: out ? 'Player out' : 'Player back' });
 }
 
 export function setAttendance(g: Game, id: string, a: Attendance): Game {
