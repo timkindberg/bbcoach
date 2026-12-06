@@ -211,6 +211,7 @@ const SETTING_FIELDS: { key: keyof Settings; label: string; min: number; max: nu
   { key: 'foulOutAt', label: 'Foul out at', min: 1, max: 10 },
   { key: 'timeoutsPerHalf', label: 'Timeouts per half', min: 0, max: 6 },
   { key: 'maxConsecutiveSits', label: 'Max shifts sitting in a row', min: 1, max: 6 },
+  { key: 'maxConsecutivePlays', label: 'Max shifts playing in a row (0 = no limit)', min: 0, max: 8 },
 ];
 
 function SettingsSheet(props: { settings: Settings; onChange: (s: Settings) => void; onClose: () => void }) {

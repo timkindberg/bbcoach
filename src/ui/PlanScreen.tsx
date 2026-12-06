@@ -8,6 +8,16 @@ import { SPOTS, type PlanWarning, type Player, type Shift, type Spot } from '../
 import { useStore } from '../store';
 import { LineupPicker } from './LineupPicker';
 import { shortNames } from '../domain/names';
+import { LineupTable, SubSheet, Timeline } from './PlanViews';
+
+type View = 'subs' | 'table' | 'timeline' | 'chart' | 'shifts';
+const VIEWS: { v: View; label: string }[] = [
+  { v: 'subs', label: 'A · Sub sheet' },
+  { v: 'table', label: 'B · Lineup table' },
+  { v: 'timeline', label: 'C · Timeline' },
+  { v: 'chart', label: 'Grid' },
+  { v: 'shifts', label: 'Edit by shift' },
+];
 
 const ATT: { v: Attendance; label: string }[] = [
   { v: 'present', label: 'Here' },
@@ -21,7 +31,7 @@ export function PlanScreen() {
   const [sel, setSel] = useState<Cell | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
-  const [view, setView] = useState<'chart' | 'shifts'>('chart');
+  const [view, setView] = useState<View>('subs');
 
   const validation = useMemo(() => {
     if (!game?.plan) return null;
@@ -147,10 +157,32 @@ export function PlanScreen() {
       {game.plan && validation && (
         <>
           <Warnings list={general} />
-          <div className="seg small view-toggle">
-            <button className={view === 'chart' ? 'on' : ''} onClick={() => { setView('chart'); setSel(null); }}>Rotation chart</button>
-            <button className={view === 'shifts' ? 'on' : ''} onClick={() => { setView('shifts'); setSel(null); }}>By shift</button>
+          <div className="view-chips">
+            {VIEWS.map((v) => (
+              <button key={v.v} className={`vchip ${view === v.v ? 'on' : ''}`} onClick={() => { setView(v.v); setSel(null); }}>
+                {v.label}
+              </button>
+            ))}
           </div>
+          {['subs', 'table', 'timeline'].includes(view) && (() => {
+            const vp = {
+              shifts: game.plan.shifts,
+              players: present,
+              names,
+              minutes: validation.minutes,
+              minMinutes: settings.minMinutes,
+              current: live ? game.appliedShift : -1,
+              played: (i: number) => locked(i) && i !== game.appliedShift,
+            };
+            return (
+              <>
+                {view === 'subs' && <SubSheet {...vp} />}
+                {view === 'table' && <LineupTable {...vp} />}
+                {view === 'timeline' && <Timeline {...vp} />}
+                <Warnings list={validation.warnings.filter((w) => w.shift !== undefined)} />
+              </>
+            );
+          })()}
           {msg && <p className="banner warn">{msg}</p>}
           {view === 'chart' && (
             <RotationChart
