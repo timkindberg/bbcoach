@@ -118,6 +118,19 @@ describe.each([6, 7, 10, 12])('planGame with %i players', (n) => {
     for (const pl of input.players) expect(maxConsecutiveSits(plan, pl.id)).toBeLessThanOrEqual(2);
   });
 
+  it.runIf(n >= 10)('never plays anyone more than 2 shifts in a row, across halftime too', () => {
+    for (const pl of input.players) {
+      let run = 0;
+      let max = 0;
+      plan.shifts.forEach((_, i) => {
+        run = onCourt(plan, i).includes(pl.id) ? run + 1 : 0;
+        max = Math.max(max, run);
+      });
+      expect(max, pl.id).toBeLessThanOrEqual(2);
+    }
+    expect(warnings.filter((w) => w.code === 'long-stint')).toEqual([]);
+  });
+
   it('balances skill tiers across shifts', () => {
     const sums = plan.shifts.map((sh) =>
       onCourt({ shifts: [sh] }, 0).reduce((t, id) => t + (input.players.find((x) => x.id === id)!.tier ?? 2), 0),

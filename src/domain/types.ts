@@ -22,6 +22,8 @@ export interface Settings {
   timeoutsPerHalf: number;
   shiftsPerHalf: number;
   maxConsecutiveSits: number;
+  /** Most shifts a player should play in a row (halftime does not reset it). */
+  maxConsecutivePlays: number;
   effortStats: boolean;
 }
 
@@ -34,6 +36,7 @@ export const DEFAULT_SETTINGS: Settings = {
   timeoutsPerHalf: 2,
   shiftsPerHalf: 4,
   maxConsecutiveSits: 2,
+  maxConsecutivePlays: 2,
   effortStats: false,
 };
 
@@ -60,6 +63,7 @@ export type WarningCode =
   | 'unlisted-spot'
   | 'nobody-lists-spot'
   | 'long-sit'
+  | 'long-stint'
   | 'short-handed'
   | 'unavailable'
   | 'duplicate'

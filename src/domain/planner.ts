@@ -50,6 +50,7 @@ const W_SECONDARY = 1; // prefer primary over secondary spots
 const W_EVEN = 10; // per squared minute away from the mean
 const W_TIER = 4; // per squared tier point away from the average shift
 const W_SIT = 3; // per shift beyond the consecutive-sit limit
+const W_STINT = 20; // per shift beyond the consecutive-play limit
 // Opening/closing lineups sit just under the minimum-minutes and spot-1 rules, above spot fit and evenness.
 const W_CLOSE = 5_000; // per opening/closing-lineup player missing from that shift
 
@@ -217,6 +218,16 @@ export function planGame(input: PlanInput): PlanResult {
         }
         if (sets[s].includes(p)) run = 0;
         else if (++run > settings.maxConsecutiveSits) c += W_SIT;
+      }
+      // Consecutive shifts on court (halftime doesn't count as rest).
+      const cap = settings.maxConsecutivePlays ?? 0;
+      if (cap > 0) {
+        let on = 0;
+        for (let s = 0; s < S; s++) {
+          if (sets[s].includes(p)) {
+            if (++on > cap) c += W_STINT;
+          } else on = 0;
+        }
       }
     }
     return c;
@@ -478,6 +489,26 @@ export function validatePlan(input: PlanInput, plan: Plan): { warnings: PlanWarn
         });
       }
     });
+
+    const cap = settings.maxConsecutivePlays ?? 0;
+    if (cap > 0) {
+      let on = 0;
+      let stintFlagged = false;
+      plan.shifts.forEach((shift, s) => {
+        if (lineupIds(shift.lineup).includes(p.id)) {
+          if (++on > cap && !stintFlagged) {
+            stintFlagged = true;
+            warnings.push({
+              code: 'long-stint',
+              level: 'low',
+              playerId: p.id,
+              shift: s,
+              message: `${p.name} plays ${on} shifts in a row (through ${shiftLabel(shift)}).`,
+            });
+          }
+        } else on = 0;
+      });
+    }
   }
 
   return { warnings, minutes };
