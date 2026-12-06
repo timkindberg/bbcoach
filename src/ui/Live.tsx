@@ -177,7 +177,8 @@ export function Live() {
   };
 
   const doShift = () => {
-    if (nextIdx === null) return;
+    // Next half's shifts go on at the break (End half), never mid-half.
+    if (nextIdx === null || nextShift!.half > game.half) return;
     act((g) => applyShift(g, nextIdx, Date.now()));
     setSel(null);
     setToast(changes.length ? 'Sub done. Undo if that was a mistake.' : 'Same five stay on.');
@@ -281,9 +282,13 @@ export function Live() {
             <button className="btn small ghost icon" onClick={doReplan} aria-label="Re-plan the rest of the game" title="Re-plan">
               ↻
             </button>
-            <button className="btn small do-sub" onClick={doShift}>
-              {changes.length ? 'Do this sub' : 'Next shift'}
-            </button>
+            {nextShift.half > game.half ? (
+              <span className="muted next-later">On after End half</span>
+            ) : (
+              <button className="btn small do-sub" onClick={doShift}>
+                {changes.length ? 'Do this sub' : 'Next shift'}
+              </button>
+            )}
           </div>
           {changes.length ? (
             <ul className="sub-rows">

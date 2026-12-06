@@ -164,4 +164,14 @@ describe('ending a half', () => {
     expect(g.appliedShift).toBe(h2);
     expect(new Set(lineupIds(g.court))).toEqual(new Set(lineupIds(g.plan!.shifts[h2].lineup)));
   });
+
+  it('starts the next half from its first shift even if subs ran ahead before the break', () => {
+    let g = toggleClock(started(), 0);
+    const last = g.plan!.shifts.length - 1;
+    g = applyShift(g, last, 10 * MIN);
+    g = endHalf(g, S, 20 * MIN);
+    const h2 = g.plan!.shifts.findIndex((sh) => sh.half === 1);
+    expect(g.appliedShift).toBe(h2);
+    expect(new Set(lineupIds(g.court))).toEqual(new Set(lineupIds(g.plan!.shifts[h2].lineup)));
+  });
 });
