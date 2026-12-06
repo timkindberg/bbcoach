@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   addFoul, adjustClock, applyShift, endHalf, halfElapsed, minuteStatus, newGame, playedMs, pregamePlan,
-  replan, subChanges, subIn, toggleClock, useTimeout,
+  replan, streakMs, subChanges, subIn, toggleClock, useTimeout,
 } from './game';
 import { lineupIds } from './planner';
 import { DEFAULT_SETTINGS, type Player, type Spot } from './types';
@@ -138,5 +138,30 @@ describe('subChanges', () => {
     const c = changes.find((x) => x.spot === Number(spot));
     if (c) expect(c.fillIn).toBe(true);
     else expect(after[spot]).toBe(g.court[spot]);
+  });
+});
+
+describe('streaks (time on court / on the bench in a row)', () => {
+  it('counts on-court and bench stretches and resets them on a sub', () => {
+    let g = toggleClock(started(), 0);
+    const out = g.court[3]!;
+    const inc = roster.find((p) => !lineupIds(g.court).includes(p.id))!.id;
+    expect(streakMs(g, out, 4 * MIN)).toBe(4 * MIN);
+    expect(streakMs(g, inc, 4 * MIN)).toBe(4 * MIN);
+    g = subIn(g, inc, 3, 4 * MIN);
+    expect(streakMs(g, out, 6 * MIN)).toBe(2 * MIN);
+    expect(streakMs(g, inc, 6 * MIN)).toBe(2 * MIN);
+  });
+});
+
+describe('ending a half', () => {
+  it("puts the next half's planned starting five on court", () => {
+    let g = toggleClock(started(), 0);
+    const h2 = g.plan!.shifts.findIndex((sh) => sh.half === 1);
+    g = applyShift(g, h2 - 1, 15 * MIN);
+    g = endHalf(g, S, 20 * MIN);
+    expect(g.half).toBe(1);
+    expect(g.appliedShift).toBe(h2);
+    expect(new Set(lineupIds(g.court))).toEqual(new Set(lineupIds(g.plan!.shifts[h2].lineup)));
   });
 });

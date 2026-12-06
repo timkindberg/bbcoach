@@ -11,6 +11,14 @@ export interface CourtToken {
   offSpot: boolean;
   /** Coming off at the next sub. */
   leaving?: boolean;
+  /** Before tip-off: part of the five taking the floor. */
+  starting?: boolean;
+  /** Suggested player to take off for the selected bench player. */
+  pick?: boolean;
+  /** Selected bench player doesn't list this spot. */
+  dim?: boolean;
+  /** Replaces the minutes line. */
+  subText?: string;
 }
 
 // Basket at the top, as if standing at half court facing the hoop.
@@ -49,7 +57,7 @@ export function Court(props: {
         return (
           <g
             key={s}
-            className={`token ${t ? `st-${t.status}` : 'empty'} ${t?.leaving ? 'leaving' : ''} ${sel ? 'sel' : ''} ${t?.out ? 'out' : ''} ${!t && props.highlightEmpty ? 'target' : ''}`}
+            className={`token ${t ? `st-${t.status}` : 'empty'} ${t?.leaving ? 'leaving' : ''} ${t?.starting ? 'starting' : ''} ${t?.pick ? 'pick' : ''} ${t?.dim ? 'dim' : ''} ${sel ? 'sel' : ''} ${t?.out ? 'out' : ''} ${!t && props.highlightEmpty ? 'target' : ''}`}
             onClick={() => props.onTap(s)}
             role="button"
             aria-label={t ? `Spot ${s}: ${t.name}` : `Spot ${s}: empty`}
@@ -69,7 +77,15 @@ export function Court(props: {
                 >
                   {t.name}
                 </text>
-                {t.leaving && (
+                {t.pick && (
+                  <>
+                    <rect x={cx + W / 2 - 11} y={cy - H / 2 - 2.5} width="12" height="5" rx="1.2" className="pick-tag" />
+                    <text x={cx + W / 2 - 5} y={cy - H / 2 + 1.3} className="pick-text">
+                      BEST
+                    </text>
+                  </>
+                )}
+                {t.leaving && !t.pick && (
                   <>
                     <rect x={cx + W / 2 - 9} y={cy - H / 2 - 2.5} width="10" height="5" rx="1.2" className="leaving-tag" />
                     <text x={cx + W / 2 - 4} y={cy - H / 2 + 1.3} className="leaving-text">
@@ -78,7 +94,7 @@ export function Court(props: {
                   </>
                 )}
                 <text x={cx} y={cy + 5.4} className="token-sub">
-                  {t.out ? 'FOULED OUT' : `${t.minutes}m${t.fouls ? ` · F${t.fouls}` : ''}`}
+                  {t.out ? 'FOULED OUT' : (t.subText ?? `${t.minutes}m${t.fouls ? ` · F${t.fouls}` : ''}`)}
                 </text>
               </>
             ) : (
