@@ -142,20 +142,64 @@ export function canPlay(g: Game, id: string): boolean {
   return (a === 'present' || a === 'late') && !g.players[id]?.out;
 }
 
-/** Put a whole planned shift on court (skipping anyone who can't play). */
-export function applyShift(g: Game, index: number, now: number): Game {
+/** The lineup a planned shift would put on court, filling holes left by players who can't play. */
+export function shiftTarget(g: Game, index: number): Lineup | null {
   const shift = g.plan?.shifts[index];
-  if (!shift) return g;
-  const c = commit(g, now);
+  if (!shift) return null;
   const court = emptyLineup();
   for (const s of SPOTS) {
     const id = shift.lineup[s];
-    court[s] = id && canPlay(c, id) ? id : null;
+    court[s] = id && canPlay(g, id) ? id : null;
   }
-  // Fill holes left by unavailable players with available bench players.
+  // Fill holes with available bench players, preferring whoever is already on that spot.
   const used = new Set(lineupIds(court));
-  const spare = Object.keys(c.attendance).filter((id) => canPlay(c, id) && !used.has(id));
-  for (const s of SPOTS) if (!court[s] && spare.length) court[s] = spare.shift()!;
+  const spare = Object.keys(g.attendance).filter((id) => canPlay(g, id) && !used.has(id));
+  for (const s of SPOTS) {
+    if (court[s] || !spare.length) continue;
+    const here = g.court[s];
+    const pick = here && spare.includes(here) ? here : spare[0];
+    court[s] = pick;
+    spare.splice(spare.indexOf(pick), 1);
+  }
+  return court;
+}
+
+export interface SpotChange {
+  spot: Spot;
+  out: string | null;
+  in: string | null;
+  /** Spot the incoming player is moving from, if they're already on court. */
+  inFrom?: Spot;
+  /** True when the incoming player isn't the one the plan named (filled in for someone who can't play). */
+  fillIn?: boolean;
+}
+
+/** What changes, spot by spot, if the given planned shift goes on court now. */
+export function subChanges(g: Game, index: number): SpotChange[] {
+  const target = shiftTarget(g, index);
+  const shift = g.plan?.shifts[index];
+  if (!target || !shift) return [];
+  const changes: SpotChange[] = [];
+  for (const s of SPOTS) {
+    const cur = g.court[s] ?? null;
+    const next = target[s] ?? null;
+    if (cur === next) continue;
+    changes.push({
+      spot: s,
+      out: cur,
+      in: next,
+      inFrom: next ? spotOf(g.court, next) : undefined,
+      fillIn: !!next && shift.lineup[s] !== next,
+    });
+  }
+  return changes;
+}
+
+/** Put a whole planned shift on court (skipping anyone who can't play). */
+export function applyShift(g: Game, index: number, now: number): Game {
+  const c = commit(g, now);
+  const court = shiftTarget(c, index);
+  if (!court) return g;
   return { ...c, court, appliedShift: index };
 }
 

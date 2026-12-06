@@ -9,6 +9,8 @@ export interface CourtToken {
   status: MinuteStatus;
   out: boolean;
   offSpot: boolean;
+  /** Coming off at the next sub. */
+  leaving?: boolean;
 }
 
 // Basket at the top, as if standing at half court facing the hoop.
@@ -47,7 +49,7 @@ export function Court(props: {
         return (
           <g
             key={s}
-            className={`token ${t ? `st-${t.status}` : 'empty'} ${sel ? 'sel' : ''} ${t?.out ? 'out' : ''} ${!t && props.highlightEmpty ? 'target' : ''}`}
+            className={`token ${t ? `st-${t.status}` : 'empty'} ${t?.leaving ? 'leaving' : ''} ${sel ? 'sel' : ''} ${t?.out ? 'out' : ''} ${!t && props.highlightEmpty ? 'target' : ''}`}
             onClick={() => props.onTap(s)}
             role="button"
             aria-label={t ? `Spot ${s}: ${t.name}` : `Spot ${s}: empty`}
@@ -59,9 +61,22 @@ export function Court(props: {
             </text>
             {t ? (
               <>
-                <text x={cx + 1.5} y={cy - 0.6} className="token-name">
-                  {truncate(t.name, 9)}
+                <text
+                  x={cx + 1.5}
+                  y={cy - 0.6}
+                  className="token-name"
+                  {...(t.name.length > 7 ? { textLength: W - 7, lengthAdjust: 'spacingAndGlyphs' } : {})}
+                >
+                  {t.name}
                 </text>
+                {t.leaving && (
+                  <>
+                    <rect x={cx + W / 2 - 9} y={cy - H / 2 - 2.5} width="10" height="5" rx="1.2" className="leaving-tag" />
+                    <text x={cx + W / 2 - 4} y={cy - H / 2 + 1.3} className="leaving-text">
+                      OUT
+                    </text>
+                  </>
+                )}
                 <text x={cx} y={cy + 5.4} className="token-sub">
                   {t.out ? 'FOULED OUT' : `${t.minutes}m${t.fouls ? ` · F${t.fouls}` : ''}`}
                 </text>
@@ -76,8 +91,4 @@ export function Court(props: {
       })}
     </svg>
   );
-}
-
-function truncate(s: string, n: number) {
-  return s.length > n ? `${s.slice(0, n - 1)}…` : s;
 }

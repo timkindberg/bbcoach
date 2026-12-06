@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   addFoul, adjustClock, applyShift, endHalf, halfElapsed, minuteStatus, newGame, playedMs, pregamePlan,
-  replan, subIn, toggleClock, useTimeout,
+  replan, subChanges, subIn, toggleClock, useTimeout,
 } from './game';
 import { lineupIds } from './planner';
 import { DEFAULT_SETTINGS, type Player, type Spot } from './types';
@@ -107,5 +107,36 @@ describe('minuteStatus', () => {
     expect(minuteStatus(0, 25 * MIN, S)).toBe('ok');
     expect(minuteStatus(5 * MIN, 9 * MIN, S)).toBe('warn');
     expect(minuteStatus(5 * MIN, 4 * MIN, S)).toBe('danger');
+  });
+});
+
+describe('subChanges', () => {
+  it('lists each changed spot as out -> in, including players moving spots', () => {
+    let g = started();
+    const next = g.plan!.shifts[1].lineup;
+    const changes = subChanges(g, 1);
+    for (const c of changes) {
+      expect(c.in).toBe(next[c.spot]);
+      expect(c.out).toBe(g.court[c.spot]);
+      if (c.inFrom) expect(g.court[c.inFrom]).toBe(c.in);
+    }
+    g = applyShift(g, 1, 0);
+    expect(subChanges(g, 1)).toEqual([]);
+  });
+
+  it('keeps the current player on a spot whose planned sub fouled out', () => {
+    let g = started();
+    const planned = lineupIds(g.plan!.shifts[1].lineup).find((id) => !lineupIds(g.court).includes(id))!;
+    const spot = (Object.entries(g.plan!.shifts[1].lineup).find(([, id]) => id === planned)![0]) as unknown as Spot;
+    for (let i = 0; i < 5; i++) g = addFoul(g, planned, S);
+    const changes = subChanges(g, 1);
+    expect(changes.some((c) => c.in === planned)).toBe(false);
+    const after = applyShift(g, 1, 0).court;
+    expect(lineupIds(after)).toHaveLength(5);
+    expect(lineupIds(after)).not.toContain(planned);
+    // Whoever fills the spot is flagged as a fill-in unless they were already standing there.
+    const c = changes.find((x) => x.spot === Number(spot));
+    if (c) expect(c.fillIn).toBe(true);
+    else expect(after[spot]).toBe(g.court[spot]);
   });
 });
