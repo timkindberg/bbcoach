@@ -1162,3 +1162,277 @@ textarea.paste {
   border-radius: 12px;
   padding: 14px 8px;
 }
+
+/* ---------- live v2: next-sub card, short names ---------- */
+
+.live-top {
+  position: relative;
+  min-height: 48px;
+}
+
+.clock-btn {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  background: none;
+  border: 0;
+  padding: 0;
+}
+
+.clock-btn .clock {
+  min-width: 0;
+}
+
+.clock-btn.running .clock {
+  color: var(--text);
+}
+
+.top-meta {
+  color: var(--muted);
+  font-weight: 700;
+  font-size: 15px;
+}
+
+.due-pill {
+  margin-left: auto;
+  font-weight: 800;
+  font-size: 18px;
+  padding: 8px 12px;
+  border-radius: 999px;
+  background: var(--surface);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.due-pill.due {
+  background: var(--accent);
+  color: #111;
+}
+
+.due-pill.late {
+  background: var(--danger);
+  color: #111;
+}
+
+.adj-pop {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  right: 0;
+  z-index: 5;
+  display: flex;
+  gap: 6px;
+  padding: 8px;
+  background: var(--surface2);
+  border-radius: 12px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.6);
+}
+
+.adj-pop button {
+  flex: 1;
+  height: 48px;
+  border-radius: 10px;
+  border: 2px solid var(--line);
+  background: var(--surface);
+  font-weight: 800;
+  font-size: 15px;
+}
+
+.court-wrap {
+  min-height: 140px;
+}
+
+.court-hint {
+  top: 4px;
+  bottom: auto;
+}
+
+.next-card {
+  background: var(--surface);
+  border-radius: 12px;
+  padding: 6px 8px 8px 10px;
+  border: 2px solid transparent;
+}
+
+.next-card.due {
+  border-color: var(--accent);
+  background: #3a2406;
+}
+
+.next-card.late {
+  border-color: var(--danger);
+  background: #3a0c0c;
+}
+
+.next-card.replan {
+  border-color: var(--warn);
+  background: #3a2406;
+}
+
+.next-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.next-head > span {
+  flex: 1;
+  font-size: 15px;
+}
+
+.next-title {
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  color: var(--muted);
+}
+
+.next-card.due .next-title,
+.next-card.late .next-title {
+  color: var(--text);
+}
+
+.btn.do-sub {
+  min-height: 44px;
+  font-size: 16px;
+}
+
+.sub-rows {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.sub-rows li {
+  display: grid;
+  grid-template-columns: 22px 1fr 22px 1fr;
+  align-items: center;
+  gap: 6px;
+  font-size: 19px;
+  line-height: 1.2;
+}
+
+.sub-out {
+  color: var(--muted);
+  text-decoration: line-through;
+  text-decoration-color: var(--danger);
+  text-decoration-thickness: 2px;
+  white-space: nowrap;
+}
+
+.sub-out.moves {
+  text-decoration: none;
+}
+
+.sub-arrow {
+  color: var(--accent);
+  font-weight: 900;
+  text-align: center;
+}
+
+.sub-in {
+  font-weight: 800;
+  color: var(--ok);
+  white-space: nowrap;
+}
+
+.sub-note {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.sub-same {
+  margin: 6px 0 2px;
+  color: var(--muted);
+  font-size: 15px;
+}
+
+.bench {
+  grid-template-columns: repeat(4, 1fr);
+}
+
+.chip {
+  position: relative;
+  min-height: 46px;
+  padding: 2px 6px;
+}
+
+.chip-name {
+  font-size: 16px;
+  white-space: nowrap;
+  overflow: visible;
+  text-overflow: clip;
+  letter-spacing: -0.2px;
+}
+
+.chip.st-ok {
+  border-color: var(--line);
+}
+
+.chip.queued {
+  border-color: var(--ok);
+  background: #0f2a1a;
+}
+
+.in-tag {
+  position: absolute;
+  top: -1px;
+  right: -1px;
+  background: var(--ok);
+  color: #04210f;
+  font-size: 11px;
+  font-weight: 900;
+  padding: 1px 4px;
+  border-radius: 0 9px 0 6px;
+}
+
+.token.st-ok .token-bg {
+  stroke: var(--line);
+}
+
+.token.leaving .token-bg {
+  stroke: var(--danger);
+  stroke-dasharray: 2.5 1.2;
+}
+
+.leaving-tag {
+  fill: var(--danger);
+}
+
+.leaving-text {
+  font-size: 3.6px;
+  font-weight: 900;
+  fill: #111;
+  text-anchor: middle;
+}
+
+.chip-bot {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+}
+
+.in-tag {
+  position: static;
+  margin-left: auto;
+  border-radius: 6px;
+  font-size: 12px;
+}
+
+.btn.icon {
+  min-width: 44px;
+  padding: 0;
+  font-size: 20px;
+}
+
+.plan-cell-name {
+  font-size: 14px;
+  overflow: visible;
+  text-overflow: clip;
+  letter-spacing: -0.3px;
+}

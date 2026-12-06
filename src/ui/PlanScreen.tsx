@@ -7,6 +7,7 @@ import { fmtMin, lineupIds, shiftLabel, validatePlan } from '../domain/planner';
 import { SPOTS, type PlanWarning } from '../domain/types';
 import { useStore } from '../store';
 import { LineupPicker } from './LineupPicker';
+import { shortNames } from '../domain/names';
 
 const ATT: { v: Attendance; label: string }[] = [
   { v: 'present', label: 'Here' },
@@ -48,6 +49,7 @@ export function PlanScreen() {
 
   const present = presentPlayers(roster, game);
   const byId = new Map(roster.map((p) => [p.id, p]));
+  const names = shortNames(roster);
   const live = game.phase !== 'pregame';
   const locked = (shift: number) => live && shift <= game.appliedShift;
 
@@ -150,7 +152,7 @@ export function PlanScreen() {
                 const m = validation.minutes[p.id] ?? 0;
                 return (
                   <span key={p.id} className={`proj-chip ${m < settings.minMinutes ? 'under' : ''}`}>
-                    {p.name} <b>{fmtMin(m)}</b>
+                    {names.get(p.id)} <b>{fmtMin(m)}</b>
                   </span>
                 );
               })}
@@ -170,6 +172,7 @@ export function PlanScreen() {
                     <b>Shift {i + 1}</b> <span className="muted">{shiftLabel(shift)} · {fmtMin(shift.durationMin)} min</span>
                     {locked(i) && <span className="muted"> · played</span>}
                   </div>
+                  {locked(i) && i !== game.appliedShift ? null : (<>
                   <div className="plan-cells">
                     {SPOTS.map((spot) => {
                       const id = shift.lineup[spot] ?? null;
@@ -183,7 +186,7 @@ export function PlanScreen() {
                           onClick={() => tap(c)}
                         >
                           <span className="spot-num">{spot}</span>
-                          <span className="plan-cell-name">{p ? p.name : id ? '?' : '—'}</span>
+                          <span className="plan-cell-name">{p ? names.get(p.id) : id ? '?' : '—'}</span>
                         </button>
                       );
                     })}
@@ -195,13 +198,14 @@ export function PlanScreen() {
                         const c: Cell = { shift: i, bench: p.id };
                         return (
                           <button key={p.id} className={`bench-mini ${sel && sameCell(sel, c) ? 'sel' : ''}`} onClick={() => tap(c)}>
-                            {p.name}
+                            {names.get(p.id)}
                           </button>
                         );
                       })}
                     </div>
                   )}
                   {ws.length > 0 && <Warnings list={ws} compact />}
+                  </>)}
                 </div>
               );
             })}
