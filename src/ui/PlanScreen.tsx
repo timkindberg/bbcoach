@@ -4,7 +4,7 @@ import {
 } from '../domain/game';
 import { cellPlayer, swapCells, type Cell } from '../domain/planEdit';
 import { fmtMin, lineupIds, shiftLabel, validatePlan } from '../domain/planner';
-import { SPOTS, type PlanWarning } from '../domain/types';
+import { SPOTS, type PlanWarning, type Player, type Shift, type Spot } from '../domain/types';
 import { useStore } from '../store';
 import { LineupPicker } from './LineupPicker';
 import { shortNames } from '../domain/names';
@@ -21,6 +21,7 @@ export function PlanScreen() {
   const [sel, setSel] = useState<Cell | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const [view, setView] = useState<'chart' | 'shifts'>('chart');
 
   const validation = useMemo(() => {
     if (!game?.plan) return null;
@@ -145,22 +146,30 @@ export function PlanScreen() {
 
       {game.plan && validation && (
         <>
-          <section className="proj">
-            <h2>Planned minutes</h2>
-            <div className="proj-chips">
-              {present.map((p) => {
-                const m = validation.minutes[p.id] ?? 0;
-                return (
-                  <span key={p.id} className={`proj-chip ${m < settings.minMinutes ? 'under' : ''}`}>
-                    {names.get(p.id)} <b>{fmtMin(m)}</b>
-                  </span>
-                );
-              })}
-            </div>
-          </section>
           <Warnings list={general} />
-          <p className="hint">Tap two players to swap them. Same shift swaps spots or subs from the bench; different shifts trade places.</p>
+          <div className="seg small view-toggle">
+            <button className={view === 'chart' ? 'on' : ''} onClick={() => { setView('chart'); setSel(null); }}>Rotation chart</button>
+            <button className={view === 'shifts' ? 'on' : ''} onClick={() => { setView('shifts'); setSel(null); }}>By shift</button>
+          </div>
           {msg && <p className="banner warn">{msg}</p>}
+          {view === 'chart' && (
+            <RotationChart
+              shifts={game.plan.shifts}
+              players={present}
+              names={names}
+              minutes={validation.minutes}
+              minMinutes={settings.minMinutes}
+              warnings={validation.warnings}
+              locked={locked}
+              current={live ? game.appliedShift : -1}
+              lateIds={new Set(present.filter((p) => game.attendance[p.id] === 'late').map((p) => p.id))}
+              sel={sel}
+              onTap={tap}
+            />
+          )}
+          {view === 'chart' && <Warnings list={validation.warnings.filter((w) => w.shift !== undefined)} />}
+          {view === 'shifts' && (<>
+          <p className="hint">Tap two players to swap them. Same shift swaps spots or subs from the bench; different shifts trade places.</p>
           <div className="plan-grid">
             {game.plan.shifts.map((shift, i) => {
               const ws = shiftWarnings(i);
@@ -210,6 +219,7 @@ export function PlanScreen() {
               );
             })}
           </div>
+          </>)}
           {!live && (
             <button
               className="btn big go"
@@ -235,6 +245,118 @@ export function PlanScreen() {
           {confirmDiscard ? 'Tap again to discard' : 'Discard this game'}
         </button>
       )}
+    </div>
+  );
+}
+
+const GROUP: Record<Spot, string> = { 1: 'top', 2: 'wing', 3: 'wing', 4: 'low', 5: 'low' };
+
+/** Players down the side, shifts across the top: a filled box is on court (with their spot), blank is the bench. */
+function RotationChart(props: {
+  shifts: Shift[];
+  players: Player[];
+  names: Map<string, string>;
+  minutes: Record<string, number>;
+  minMinutes: number;
+  warnings: PlanWarning[];
+  locked: (shift: number) => boolean;
+  current: number;
+  lateIds: Set<string>;
+  sel: Cell | null;
+  onTap: (c: Cell) => void;
+}) {
+  const { shifts, names, minutes, minMinutes, warnings, locked, current, lateIds, sel, onTap } = props;
+  const rows = [...props.players].sort(
+    (a, b) => a.primarySpot - b.primarySpot || (names.get(a.id) ?? '').localeCompare(names.get(b.id) ?? ''),
+  );
+  const spotOf = shifts.map((sh) => {
+    const m = new Map<string, Spot>();
+    for (const sp of SPOTS) {
+      const id = sh.lineup[sp];
+      if (id) m.set(id, sp);
+    }
+    return m;
+  });
+  const halves = [...new Set(shifts.map((s) => s.half))];
+  const changes = shifts.map((_, i) =>
+    i === 0 || shifts[i].half !== shifts[i - 1].half
+      ? null
+      : [...spotOf[i].keys()].filter((id) => !spotOf[i - 1].has(id)).length,
+  );
+  const bad = (i: number, id: string) =>
+    warnings.some((w) => w.shift === i && w.playerId === id && w.code === 'unlisted-spot');
+  const halfStart = (i: number) => i > 0 && shifts[i].half !== shifts[i - 1].half;
+  const cols = [
+    'minmax(56px, max-content)',
+    ...shifts.map((_, i) => (halfStart(i) ? '6px minmax(28px, 1fr)' : 'minmax(28px, 1fr)')),
+    '30px',
+  ].join(' ');
+  const gap = (i: number, key: string) => (halfStart(i) ? <div key={`gap-${key}-${i}`} className="rot-gap" /> : null);
+  const colCls = (i: number) =>
+    `${locked(i) && i !== current ? 'played' : ''} ${i === current ? 'now' : ''}`;
+
+  return (
+    <div className="rot-wrap">
+      <div className="rot" style={{ gridTemplateColumns: cols }}>
+        <div className="rot-corner" />
+        {halves.map((h) => {
+          const n = shifts.filter((s) => s.half === h).length;
+          return (
+            <div key={h} className="rot-half" style={{ gridColumn: `span ${n + (h > 0 ? 1 : 0)}` }}>
+              {h === 0 ? '1st half' : h === 1 ? '2nd half' : `Half ${h + 1}`}
+            </div>
+          );
+        })}
+        <div className="rot-corner" />
+
+        <div className="rot-head rot-name-head">Player</div>
+        {shifts.map((s, i) => [
+          gap(i, 'h'),
+          <div key={i} className={`rot-head ${colCls(i)}`}>
+            {Math.round(s.startMin)}′
+          </div>,
+        ])}
+        <div className="rot-head rot-total">Min</div>
+
+        {rows.map((p) => {
+          const m = minutes[p.id] ?? 0;
+          return (
+            <div key={p.id} className="rot-row">
+              <div className="rot-name">{names.get(p.id)}</div>
+              {shifts.map((s, i) => {
+                const sp = spotOf[i].get(p.id);
+                const c: Cell = sp ? { shift: i, spot: sp } : { shift: i, bench: p.id };
+                const away = lateIds.has(p.id) && s.half === 0;
+                const isSel = !!sel && sameCell(sel, c);
+                return [
+                  gap(i, p.id),
+                  <button
+                    key={i}
+                    className={`rot-cell ${colCls(i)} ${sp ? `on ${GROUP[sp]}` : 'off'} ${away ? 'away' : ''} ${sp && bad(i, p.id) ? 'bad' : ''} ${isSel ? 'sel' : ''}`}
+                    onClick={() => onTap(c)}
+                    aria-label={`${names.get(p.id)} ${sp ? `plays ${sp}` : 'sits'} in shift ${i + 1}`}
+                  >
+                    {sp ?? (away ? '–' : '')}
+                  </button>,
+                ];
+              })}
+              <div className={`rot-total ${m < minMinutes ? 'under' : ''}`}>{fmtMin(m)}</div>
+            </div>
+          );
+        })}
+
+        <div className="rot-foot rot-name">Subs</div>
+        {changes.map((n, i) => [
+          gap(i, 'f'),
+          <div key={i} className={`rot-foot ${colCls(i)}`}>{n === null ? '' : n}</div>,
+        ])}
+        <div className="rot-foot" />
+      </div>
+      <p className="hint rot-legend">
+        Number = the spot they play (<span className="lg top">1</span> top, <span className="lg wing">2·3</span> wings,{' '}
+        <span className="lg low">4·5</span> low). Blank = bench. Tap two boxes in the same column to swap, or two numbers in
+        different columns to trade shifts.
+      </p>
     </div>
   );
 }
