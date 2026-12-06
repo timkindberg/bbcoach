@@ -2010,3 +2010,8 @@ i.sp.low, .tl-bar.low { background: #8b4fd6; }
   border-radius: 4px;
   line-height: 1.3;
 }
+
+.delete-past {
+  width: 100%;
+  margin: 8px 0 12px;
+}
