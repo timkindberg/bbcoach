@@ -8,6 +8,7 @@ export function Summary() {
   const { game, roster, settings, past } = state;
   const [confirm, setConfirm] = useState(false);
   const [openPast, setOpenPast] = useState<string | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
   const rows = game && game.phase !== 'pregame' ? summarize(roster, game, settings, Date.now()) : [];
   const showStats = settings.effortStats || rows.some((r) => r.stats.defl + r.stats.reb + r.stats.ast > 0);
 
@@ -28,7 +29,7 @@ export function Summary() {
                 onClick={() =>
                   set((s) => ({
                     ...s,
-                    past: [{ id: game!.id, date: game!.createdAt, opponent: game!.opponent, rows }, ...s.past].slice(0, 30),
+                    past: [{ id: game!.id, date: game!.createdAt, opponent: game!.opponent, rows }, ...s.past],
                     game: null,
                     undo: [],
                     tab: 'plan',
@@ -59,11 +60,24 @@ export function Summary() {
                   <span className="muted">{g.rows.filter((r) => !r.met).length ? `${g.rows.filter((r) => !r.met).length} under min` : 'all met'}</span>
                 </button>
                 {openPast === g.id && (
-                  <SummaryTable
-                    rows={g.rows}
-                    showStats={g.rows.some((r) => r.stats.defl + r.stats.reb + r.stats.ast > 0)}
-                    minMinutes={settings.minMinutes}
-                  />
+                  <>
+                    <SummaryTable
+                      rows={g.rows}
+                      showStats={g.rows.some((r) => r.stats.defl + r.stats.reb + r.stats.ast > 0)}
+                      minMinutes={settings.minMinutes}
+                    />
+                    <button
+                      className={`btn ${confirmDelete === g.id ? 'danger' : 'ghost'} delete-past`}
+                      onClick={() => {
+                        if (confirmDelete !== g.id) return setConfirmDelete(g.id);
+                        set((s) => ({ ...s, past: s.past.filter((x) => x.id !== g.id) }));
+                        setConfirmDelete(null);
+                        setOpenPast(null);
+                      }}
+                    >
+                      {confirmDelete === g.id ? 'Tap again to delete this game' : 'Delete this game'}
+                    </button>
+                  </>
                 )}
               </li>
             ))}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { emptyDoc, isSharedDoc, mergeDocs, rosterOf, stampChanges } from './shared';
+import { emptyDoc, isSharedDoc, livePast, mergeDocs, rosterOf, stampChanges } from './shared';
 import { DEFAULT_SETTINGS, type Player } from './types';
 
 const p = (id: string, name: string): Player => ({ id, name, number: '1', primarySpot: 1, secondarySpots: [] });
@@ -34,6 +34,20 @@ describe('shared team doc', () => {
     expect(rosterOf(mergeDocs(edited, deleted))).toEqual([]);
     const reEdited = stampChanges(base, local([p('a', 'Anna')]), 400);
     expect(rosterOf(mergeDocs(deleted, reEdited))[0].name).toBe('Anna');
+  });
+
+  it('deleting a past game sticks: the other phone (or the server) cannot bring it back', () => {
+    const g = (id: string) => ({ id, date: 1, opponent: 'X', rows: [] });
+    const base = stampChanges(emptyDoc(), local([], { past: [g('g1'), g('g2')] }), 100);
+    const deleted = stampChanges(base, local([], { past: [g('g2')] }), 200);
+    expect(deleted.past.g1.deleted).toBe(true);
+    expect(livePast(deleted).map((x) => x.id)).toEqual(['g2']);
+    // The other phone still has g1 and syncs afterwards, in either merge order.
+    expect(livePast(mergeDocs(deleted, base)).map((x) => x.id)).toEqual(['g2']);
+    expect(livePast(mergeDocs(base, deleted)).map((x) => x.id)).toEqual(['g2']);
+    // Re-stamping the merged state doesn't resurrect or re-delete anything.
+    const merged = mergeDocs(base, deleted);
+    expect(stampChanges(merged, local([], { past: livePast(merged) }), 300)).toBe(merged);
   });
 
   it('combines past games and lineups', () => {

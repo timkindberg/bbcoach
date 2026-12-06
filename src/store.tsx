@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { Game } from './domain/game';
-import { emptyDoc, rosterOf, stampChanges, type PastGame, type SharedDoc } from './domain/shared';
+import { emptyDoc, livePast, rosterOf, stampChanges, type PastGame, type SharedDoc } from './domain/shared';
 import { DEFAULT_SETTINGS, type Lineup, type Player, type Settings } from './domain/types';
 
 export type { PastGame } from './domain/shared';
@@ -70,7 +70,7 @@ export function applyShared(s: AppState, doc: SharedDoc): AppState {
     opening: doc.opening.v,
     closing: doc.closing.v,
     settings: doc.settings.v ? { ...DEFAULT_SETTINGS, ...doc.settings.v } : s.settings,
-    past: Object.values(doc.past).sort((a, b) => b.date - a.date),
+    past: livePast(doc),
     shared: doc,
   };
   // Anything the doc didn't cover (e.g. settings missing) gets stamped now.

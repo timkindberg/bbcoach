@@ -17,6 +17,8 @@ export interface PastGame {
   date: number;
   opponent: string;
   rows: SummaryRow[];
+  /** Tombstone: the game was deleted. Kept (without its rows) so other phones don't bring it back. */
+  deleted?: boolean;
 }
 
 export interface SharedDoc {
@@ -56,8 +58,29 @@ export function mergeDocs(a: SharedDoc, b: SharedDoc): SharedDoc {
     opening: newer(a.opening, b.opening)!,
     closing: newer(a.closing, b.closing)!,
     settings: newer(a.settings, b.settings)!,
-    past: { ...a.past, ...b.past },
+    past: mergePast(a.past, b.past),
   };
+}
+
+/** Union of past games, where a deletion on either side wins. */
+function mergePast(a: SharedDoc['past'], b: SharedDoc['past']): SharedDoc['past'] {
+  const out: SharedDoc['past'] = { ...a, ...b };
+  for (const id of Object.keys(out)) {
+    const da = a[id]?.deleted;
+    const db = b[id]?.deleted;
+    if (da || db) out[id] = da ? a[id] : b[id];
+  }
+  return out;
+}
+
+export function tombstone(g: PastGame): PastGame {
+  return { id: g.id, date: g.date, opponent: '', rows: [], deleted: true };
+}
+
+export function livePast(doc: SharedDoc): PastGame[] {
+  return Object.values(doc.past)
+    .filter((g) => !g.deleted)
+    .sort((a, b) => b.date - a.date);
 }
 
 /** Loose shape check for documents coming over the network. */
@@ -117,9 +140,17 @@ export function stampChanges(
   const closing = field(prev.closing, next.closing);
   const settings = field(prev.settings, next.settings as Settings | null);
   let past = prev.past;
+  const kept = new Set<string>();
   for (const g of next.past) {
+    kept.add(g.id);
     if (!past[g.id]) {
       past = { ...past, [g.id]: g };
+      changed = true;
+    }
+  }
+  for (const [id, g] of Object.entries(past)) {
+    if (!kept.has(id) && !g.deleted) {
+      past = { ...past, [id]: tombstone(g) };
       changed = true;
     }
   }
