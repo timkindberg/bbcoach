@@ -2015,3 +2015,8 @@ i.sp.low, .tl-bar.low { background: #8b4fd6; }
   width: 100%;
   margin: 8px 0 12px;
 }
+
+.next-later {
+  font-size: 13px;
+  white-space: nowrap;
+}

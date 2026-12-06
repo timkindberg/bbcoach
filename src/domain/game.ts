@@ -132,9 +132,10 @@ export function endHalf(g: Game, settings: Settings, now: number): Game {
   if (c.half + 1 >= settings.halves) return { ...c, phase: 'final' };
   const next: Game = { ...c, half: c.half + 1, halfElapsedMs: 0 };
   // Put the new half's planned starting five on court, so the coach sees who goes out after the break.
-  const i = next.appliedShift + 1;
-  const shift = next.plan?.shifts[i];
-  if (shift && shift.half === next.half && shift.startMin === 0 && !next.needsReplan) {
+  // This also resets the plan position if subs were run ahead into this half before the break.
+  const i = next.plan?.shifts.findIndex((sh) => sh.half === next.half) ?? -1;
+  const shift = i >= 0 ? next.plan!.shifts[i] : undefined;
+  if (shift && shift.startMin === 0 && !next.needsReplan) {
     const court = shiftTarget(next, i);
     if (court) return resetStreaks(next.court, { ...next, court, appliedShift: i });
   }
