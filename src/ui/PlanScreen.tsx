@@ -385,8 +385,8 @@ function RotationChart(props: {
         <div className="rot-foot" />
       </div>
       <p className="hint rot-legend">
-        Number = the spot they play (<span className="lg top">1</span> top, <span className="lg wing">2·3</span> wings,{' '}
-        <span className="lg low">4·5</span> low). Blank = bench. Tap two boxes in the same column to swap, or two numbers in
+        Number = the spot they play (<span className="lg top">1</span> top, <span className="lg wing">2·3</span> cutters,{' '}
+        <span className="lg low">4·5</span> screeners). Blank = bench. Tap two boxes in the same column to swap, or two numbers in
         different columns to trade shifts.
       </p>
     </div>
