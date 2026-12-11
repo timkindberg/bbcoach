@@ -22,12 +22,13 @@ export interface CourtToken {
 }
 
 // Basket at the top, as if standing at half court facing the hoop.
+// The coach's set: cutters (2/3) start down by the basket, screeners (4/5) start up high and come down to screen.
 const POS: Record<Spot, [number, number]> = {
   1: [50, 66],
-  2: [17, 44],
-  3: [83, 44],
-  4: [22, 17],
-  5: [78, 17],
+  2: [22, 17],
+  3: [78, 17],
+  4: [17, 44],
+  5: [83, 44],
 };
 
 const W = 32;

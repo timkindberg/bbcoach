@@ -1,3 +1,4 @@
+import { ROLE_NAME, ROLE_SPOTS, ROLES, hasRole, playsSpot, roleOfSpot } from './roles.js';
 import { SPOTS, type Lineup, type Plan, type PlanWarning, type Player, type Settings, type Shift, type Spot } from './types.js';
 
 export interface ShiftSlot {
@@ -44,17 +45,16 @@ export interface PlanResult {
 // outweighs a higher one in realistic rosters.
 const W_MIN = 1_000_000; // per minute under the minimum
 const W_SPOT1 = 100_000; // shift without a spot-1 player at spot 1
-const W_UNLISTED = 1_000; // player on a spot they don't list
-const W_NEIGHBOUR = 600; // ...but it's a neighbouring spot (wing<->wing, low<->low)
+// Out of role (a screener at a cutter spot, say) outranks even minutes: kids practise one job in the set.
+const W_ROLE = 3_000; // player at a spot outside their roles
 const W_SECONDARY = 1; // prefer primary over secondary spots
+const W_SAME_ROLE = 2; // the other spot of a role they play (2<->3, 4<->5): just as good in the set
 const W_EVEN = 10; // per squared minute away from the mean
 const W_TIER = 4; // per squared tier point away from the average shift
 const W_SIT = 3; // per shift beyond the consecutive-sit limit
 const W_STINT = 20; // per shift beyond the consecutive-play limit
 // Opening/closing lineups sit just under the minimum-minutes and spot-1 rules, above spot fit and evenness.
 const W_CLOSE = 5_000; // per opening/closing-lineup player missing from that shift
-
-const NEIGHBOUR: Record<Spot, Spot | null> = { 1: null, 2: 3, 3: 2, 4: 5, 5: 4 };
 
 export function lists(player: Player, spot: Spot): boolean {
   return player.primarySpot === spot || player.secondarySpots.includes(spot);
@@ -83,10 +83,9 @@ function isAvailable(input: PlanInput, id: string, shift: number): boolean {
 function spotCost(player: Player, spot: Spot): number {
   if (player.primarySpot === spot) return 0;
   if (player.secondarySpots.includes(spot)) return W_SECONDARY;
+  if (playsSpot(player, spot)) return W_SAME_ROLE;
   if (spot === 1) return W_SPOT1;
-  const n = NEIGHBOUR[spot];
-  if (n && lists(player, n)) return W_NEIGHBOUR;
-  return W_UNLISTED;
+  return W_ROLE;
 }
 
 // All 120 orderings of the five spots.
@@ -369,13 +368,13 @@ export function validatePlan(input: PlanInput, plan: Plan): { warnings: PlanWarn
     reachable[p.id] = minutes[p.id];
   }
 
-  // Spots nobody present lists.
-  for (const spot of SPOTS) {
-    if (players.length && !players.some((p) => lists(p, spot))) {
+  // Roles nobody present plays (spot 1 has its own warnings below).
+  for (const role of ROLES) {
+    if (role !== 'point' && players.length && !players.some((p) => hasRole(p, role))) {
       warnings.push({
         code: 'nobody-lists-spot',
         level: 'low',
-        message: `Nobody here lists spot ${spot}. Someone will have to fill in there.`,
+        message: `Nobody here is a ${ROLE_NAME[role]} (spots ${ROLE_SPOTS[role].join('/')}). Someone will have to fill in there.`,
       });
     }
   }
@@ -385,7 +384,7 @@ export function validatePlan(input: PlanInput, plan: Plan): { warnings: PlanWarn
       code: 'spot1-overload',
       level: 'low',
       playerId: pgs[0].id,
-      message: `Only ${pgs[0].name} can play spot 1, so ${pgs[0].name} is planned for every shift. Add spot 1 as a secondary spot for someone to give ${pgs[0].name} a rest.`,
+      message: `Only ${pgs[0].name} can play the 1, so ${pgs[0].name} is planned for every shift. Give someone else the 1 role too to give ${pgs[0].name} a rest.`,
     });
   }
 
@@ -423,13 +422,13 @@ export function validatePlan(input: PlanInput, plan: Plan): { warnings: PlanWarn
     for (const spot of SPOTS) {
       const id = shift.lineup[spot];
       const p = id ? byId.get(id) : undefined;
-      if (p && !lists(p, spot)) {
+      if (p && !playsSpot(p, spot)) {
         warnings.push({
           code: 'unlisted-spot',
           level: 'low',
           shift: s,
           playerId: p.id,
-          message: `${label}: ${p.name} is at spot ${spot}, which isn't one of their spots.`,
+          message: `${label}: ${p.name} is at spot ${spot} (${ROLE_NAME[roleOfSpot(spot)]}), which isn't one of their roles.`,
         });
       }
     }

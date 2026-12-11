@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { DEFAULT_SETTINGS, type Player, type Settings, type Spot, type Tier } from '../domain/types';
 import { uid, useStore } from '../store';
+import { ROLE_HINT, ROLE_LABEL, ROLE_SHORT, ROLES, hasRole, playerRoles, setMainRole, toggleRole, type Role } from '../domain/roles';
 import { Sheet, SpotGroupPicker, spotsText } from './common';
 import { ImportSheet } from './ImportSheet';
 import { ShareSheet } from './ShareSheet';
@@ -67,18 +68,40 @@ export function Team({
           </button>
         </div>
       )}
+      {roster.length > 0 && (
+        <p className="hint role-help">
+          Tap <b>1</b>, <b>Cut</b> or <b>Scr</b> to set each kid's roles (filled = main role). Cutters play spots 2/3, screeners 4/5,
+          and plans keep kids in their roles.
+          <span className="role-counts">
+            {ROLES.map((r) => `${ROLE_LABEL[r]}: ${roster.filter((p) => hasRole(p, r)).length}`).join(' · ')}
+          </span>
+        </p>
+      )}
       <ul className="roster">
-        {roster.map((p) => (
-          <li key={p.id}>
-            <button className="roster-row" onClick={() => setEditing(p)}>
-              <span className="jersey">#{p.number}</span>
-              <span className="roster-name">{p.name}</span>
-              <span className="spot-badge" title="Spots">
-                {spotsText(p)}
-              </span>
-            </button>
-          </li>
-        ))}
+        {roster.map((p) => {
+          const roles = playerRoles(p);
+          return (
+            <li key={p.id} className="roster-row">
+              <button className="roster-open" onClick={() => setEditing(p)}>
+                <span className="jersey">#{p.number}</span>
+                <span className="roster-name">{p.name}</span>
+              </button>
+              <div className="role-chips" role="group" aria-label={`${p.name}'s roles`}>
+                {ROLES.map((r) => (
+                  <button
+                    key={r}
+                    className={`role-chip ${roles[0] === r ? 'role-main' : roles.includes(r) ? 'on' : ''}`}
+                    aria-pressed={roles.includes(r)}
+                    title={`${ROLE_LABEL[r]} (${ROLE_HINT[r]})`}
+                    onClick={() => save(toggleRole(p, r))}
+                  >
+                    {ROLE_SHORT[r]}
+                  </button>
+                ))}
+              </div>
+            </li>
+          );
+        })}
       </ul>
       <button className="btn big" onClick={() => setEditing('new')}>
         + Add player
@@ -130,6 +153,12 @@ function PlayerEditor(props: {
   const [secondary, setSecondary] = useState<Spot[]>(props.player?.secondarySpots ?? []);
   const [tier, setTier] = useState<Tier | undefined>(props.player?.tier);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const spotsNow = { primarySpot: primary, secondarySpots: secondary.filter((x) => x !== primary) };
+  const roles: Role[] = playerRoles(spotsNow);
+  const setSpots = (x: { primarySpot: Spot; secondarySpots: Spot[] }) => {
+    setPrimary(x.primarySpot);
+    setSecondary(x.secondarySpots);
+  };
   const valid = name.trim().length > 0;
 
   return (
@@ -159,20 +188,53 @@ function PlayerEditor(props: {
             <input value={number} inputMode="numeric" onChange={(e) => setNumber(e.target.value)} />
           </label>
         </div>
-        <SpotGroupPicker
-          label="Primary spot"
-          value={[primary]}
-          onToggle={(s) => {
-            setPrimary(s);
-            setSecondary((x) => x.filter((y) => y !== s));
-          }}
-        />
-        <SpotGroupPicker
-          label="Can also play (optional)"
-          value={secondary}
-          disabled={[primary]}
-          onToggle={(s) => setSecondary((x) => (x.includes(s) ? x.filter((y) => y !== s) : [...x, s]))}
-        />
+        <fieldset className="spot-picker">
+          <legend>Roles (tap any that fit)</legend>
+          <div className="role-pick">
+            {ROLES.map((r) => (
+              <button
+                type="button"
+                key={r}
+                className={`role-btn ${roles.includes(r) ? 'on' : ''}`}
+                aria-pressed={roles.includes(r)}
+                onClick={() => setSpots(toggleRole(spotsNow, r))}
+              >
+                <b>{ROLE_LABEL[r]}</b>
+                <small>{ROLE_HINT[r]}</small>
+              </button>
+            ))}
+          </div>
+        </fieldset>
+        {roles.length > 1 && (
+          <fieldset className="spot-picker">
+            <legend>Main role</legend>
+            <div className="seg small">
+              {roles.map((r) => (
+                <button type="button" key={r} className={roles[0] === r ? 'on' : ''} onClick={() => setSpots(setMainRole(spotsNow, r))}>
+                  {ROLE_LABEL[r]}
+                </button>
+              ))}
+            </div>
+          </fieldset>
+        )}
+        <details className="tier">
+          <summary>Exact spots (optional): {spotsText(spotsNow)}</summary>
+          <p className="hint">Roles cover this. Only change it if a kid should favour one side.</p>
+          <SpotGroupPicker
+            label="Primary spot"
+            value={[primary]}
+            onToggle={(s) => {
+              setPrimary(s);
+              setSecondary((x) => x.filter((y) => y !== s));
+            }}
+          />
+          <SpotGroupPicker
+            label="Can also play"
+            value={secondary}
+            disabled={[primary]}
+            onToggle={(s) => setSecondary((x) => (x.includes(s) ? x.filter((y) => y !== s) : [...x, s]))}
+          />
+        </details>
         <details className="tier">
           <summary>Balancing (optional)</summary>
           <p className="hint">Only used to spread players evenly across shifts. Never shown during games.</p>

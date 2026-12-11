@@ -3,20 +3,20 @@ import { fmtMin } from '../domain/planner';
 import type { Player, Spot } from '../domain/types';
 
 export const SPOT_GROUPS: { label: string; spots: Spot[] }[] = [
-  { label: 'Top', spots: [1] },
-  { label: 'Wings', spots: [2, 3] },
-  { label: 'Low', spots: [4, 5] },
+  { label: '1', spots: [1] },
+  { label: 'Cutters', spots: [2, 3] },
+  { label: 'Screeners', spots: [4, 5] },
 ];
 
 export const SPOT_NAMES: Record<Spot, string> = {
-  1: 'Top of the key',
-  2: 'Left wing',
-  3: 'Right wing',
-  4: 'Left low',
-  5: 'Right low',
+  1: 'Top: ball handler',
+  2: 'Cutter, left',
+  3: 'Cutter, right',
+  4: 'Screener, left',
+  5: 'Screener, right',
 };
 
-export function spotsText(p: Player): string {
+export function spotsText(p: Pick<Player, 'primarySpot' | 'secondarySpots'>): string {
   return [p.primarySpot, ...p.secondarySpots.filter((s) => s !== p.primarySpot)].join('/');
 }
 

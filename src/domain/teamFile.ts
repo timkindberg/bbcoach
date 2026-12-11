@@ -44,17 +44,33 @@ function parseJson(t: string): TeamFile {
 }
 
 const LINEUP_LINE = /^(start(?:ing)?|open(?:ing)?|clos(?:e|ing))(?:\s+five|\s+lineup)?\s*:\s*(.*)$/i;
-const PLAYER_LINE = /^#?\s*(\d*)\s+(.+?)\s*:\s*([1-5](?:[\s,/]+[1-5])*)\s*(?:\(?\s*tier\s*([123])\s*\)?)?$/i;
+const SPOT_WORDS = String.raw`(?:[1-5]|cutters?|cut|screeners?|scr|point|pg)`;
+const SPOT_LIST = String.raw`(${SPOT_WORDS}(?:[\s,/]+${SPOT_WORDS})*)`;
+const TIER = String.raw`\s*(?:\(?\s*tier\s*([123])\s*\)?)?$`;
+const PLAYER_LINE = new RegExp(String.raw`^#?\s*(\d*)\s+(.+?)\s*:\s*` + SPOT_LIST + TIER, 'i');
+const PLAYER_LINE_NO_NUMBER = new RegExp(String.raw`^()(.+?)\s*:\s*` + SPOT_LIST + TIER, 'i');
+
+/** "2, 3" -> [2, 3]; role words expand to their spots: "cutter" -> 2, 3; "screener" -> 4, 5. */
+function parseSpots(text: string): number[] {
+  const out: number[] = [];
+  for (const tok of text.toLowerCase().split(/[\s,/]+/).filter(Boolean)) {
+    const spots = /^cut/.test(tok) ? [2, 3] : /^scr/.test(tok) ? [4, 5] : /^(point|pg)$/.test(tok) ? [1] : [Number(tok)];
+    for (const n of spots) if (!out.includes(n)) out.push(n);
+  }
+  return out;
+}
 
 /**
  * Plain-text team format, easy to type, edit and text to someone:
  *
  *   #22 Leo Shova: 1
- *   #42 Ari Proctor: 2, 3, 4 (tier 3)
+ *   #42 Ari Proctor: cutter (tier 3)
+ *   #5 Theo Socrates: screener
+ *   #40 Miles: 1, cutter
  *   Start: 1 Leo, 2 Miles, 3 Ari, 4 Wayne, 5 Roman
  *   Close: 1 Leo, 2 Ari, 3 Owen K, 4 Miles, 5 Roman
  *
- * Spots after the colon are in order: primary first. Lineup names can be shortened
+ * Spots (or roles: 1, cutter = 2/3, screener = 4/5) after the colon are in order: main first. Lineup names can be shortened
  * to anything that matches only one player ("Owen K").
  */
 export function parseTeamText(text: string): TeamFile {
@@ -74,12 +90,12 @@ export function parseTeamText(text: string): TeamFile {
       else file.closing = lu;
       return;
     }
-    const pm = line.match(PLAYER_LINE) ?? line.match(/^()(.+?)\s*:\s*([1-5](?:[\s,/]+[1-5])*)\s*(?:\(?\s*tier\s*([123])\s*\)?)?$/i);
-    if (!pm) throw new Error(`Line ${i + 1} should look like "#22 Leo Shova: 1, 2". Got: ${line}`);
+    const pm = line.match(PLAYER_LINE) ?? line.match(PLAYER_LINE_NO_NUMBER);
+    if (!pm) throw new Error(`Line ${i + 1} should look like "#22 Leo Shova: 1" or "#42 Ari: cutter". Got: ${line}`);
     file.players.push({
       name: pm[2].trim(),
       number: pm[1] || '',
-      spots: pm[3].split(/[\s,/]+/).map(Number),
+      spots: parseSpots(pm[3]),
       ...(pm[4] ? { tier: Number(pm[4]) } : {}),
     });
   });

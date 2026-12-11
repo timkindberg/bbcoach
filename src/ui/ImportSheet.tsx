@@ -60,7 +60,7 @@ export function ImportSheet(props: { initialText?: string; onClose: () => void }
           className="paste"
           value={text}
           onChange={(e) => setText(e.target.value)}
-          placeholder='{"players":[{"name":"Sam","number":"4","spots":[1,2]}]}'
+          placeholder={'#22 Leo: 1\n#42 Ari: cutter\n#5 Theo: screener\n#40 Miles: 1, cutter'}
           spellCheck={false}
           autoCapitalize="off"
           autoCorrect="off"

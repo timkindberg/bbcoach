@@ -196,11 +196,21 @@ describe('no player lists spot 5', () => {
     for (const pl of players) expect(minutes[pl.id]).toBeGreaterThanOrEqual(10);
   });
 
-  it('warns once that nobody lists spot 5', () => {
-    expect(warnings.filter((w) => w.code === 'nobody-lists-spot')).toHaveLength(1);
+  it("doesn't warn: anyone who lists 4 is a screener, and screeners play 4 or 5", () => {
+    expect(warnings.filter((w) => w.code === 'nobody-lists-spot')).toHaveLength(0);
+    expect(warnings.filter((w) => w.code === 'unlisted-spot')).toHaveLength(0);
   });
 
-  it('fills spot 5 with a low-post player (the neighbouring spot) when possible', () => {
+  it('warns once when nobody is a screener at all', () => {
+    const noBigs = players.map((pl) => {
+      const spots = [pl.primarySpot, ...pl.secondarySpots].filter((s) => s < 4) as Spot[];
+      return { ...pl, primarySpot: spots[0] ?? (2 as Spot), secondarySpots: spots.slice(1) };
+    });
+    const res = planGame({ players: noBigs, settings: S });
+    expect(res.warnings.filter((w) => w.code === 'nobody-lists-spot')).toHaveLength(1);
+  });
+
+  it('fills spot 5 with a screener (someone who lists 4) when possible', () => {
     plan.shifts.forEach((sh) => {
       const pl = players.find((x) => x.id === sh.lineup[5])!;
       expect(lists(pl, 4)).toBe(true);
@@ -391,5 +401,72 @@ describe('opening (starting) lineup', () => {
     expect(plan.shifts[7].lineup).toEqual(closing);
     expectSoundPlan(input, plan);
     for (const pl of players) expect(minutes[pl.id]).toBeGreaterThanOrEqual(10);
+  });
+});
+
+describe('practised roles: one 1, two cutters (2/3), two screeners (4/5)', () => {
+  const pg = (id: string) => p(id, 1);
+  const cut = (id: string) => p(id, 2, [3]);
+  const scr = (id: string) => p(id, 4, [5]);
+  const full = [pg('miles'), pg('leo'), cut('ari'), cut('owen'), cut('roman'), cut('wayne'), scr('shrimpy'), scr('theo'), scr('judah'), scr('danny')];
+  const role = (pl: Player) => (pl.primarySpot === 1 ? 'point' : pl.primarySpot <= 3 ? 'cutter' : 'screener');
+
+  function expectInRole(players: Player[], plan: Plan) {
+    const byId = new Map(players.map((x) => [x.id, x]));
+    plan.shifts.forEach((sh, i) => {
+      expect(role(byId.get(sh.lineup[1]!)!), `shift ${i} spot 1`).toBe('point');
+      for (const s of [2, 3] as Spot[]) expect(role(byId.get(sh.lineup[s]!)!), `shift ${i} spot ${s}`).toBe('cutter');
+      for (const s of [4, 5] as Spot[]) expect(role(byId.get(sh.lineup[s]!)!), `shift ${i} spot ${s}`).toBe('screener');
+    });
+  }
+
+  it('keeps everyone in their role with the full roster, minutes even and no long stints', () => {
+    const input: PlanInput = { players: full, settings: S };
+    const { plan, warnings, minutes } = planGame(input);
+    expectSoundPlan(input, plan);
+    expectInRole(full, plan);
+    for (const pl of full) expect(minutes[pl.id]).toBe(20);
+    expect(warnings.filter((w) => w.code === 'unlisted-spot' || w.code === 'long-stint' || w.code === 'long-sit')).toEqual([]);
+  });
+
+  it('keeps roles when two kids are missing (cutters and screeners just play more)', () => {
+    const players = full.filter((x) => x.id !== 'wayne' && x.id !== 'danny');
+    const input: PlanInput = { players, settings: S };
+    const { plan, warnings } = planGame(input);
+    expectSoundPlan(input, plan);
+    expectInRole(players, plan);
+    expect(warnings.filter((w) => w.level === 'high')).toEqual([]);
+  });
+
+  it('keeps roles even when the roles are lopsided (3 cutters, 5 screeners)', () => {
+    const players = full.map((x) => (x.id === 'wayne' ? scr('wayne') : x));
+    const input: PlanInput = { players, settings: S };
+    const { plan, minutes } = planGame(input);
+    expectInRole(players, plan);
+    for (const pl of players) expect(minutes[pl.id]).toBeGreaterThanOrEqual(10);
+  });
+
+  it('a kid with two roles fills whichever role is short', () => {
+    // Only one other cutter: Miles (1 + cutter) has to cut when Leo has the ball.
+    const players = [pg('leo'), p('miles', 1, [2, 3]), cut('ari'), scr('shrimpy'), scr('theo'), scr('judah')];
+    const input: PlanInput = { players, settings: S };
+    const { plan, warnings } = planGame(input);
+    expectSoundPlan(input, plan);
+    // Roles win over even minutes: Leo runs the point so Miles and Ari can be the two cutters every shift.
+    expect(warnings.filter((w) => w.code === 'unlisted-spot')).toEqual([]);
+    plan.shifts.forEach((sh) => {
+      expect(sh.lineup[1]).toBe('leo');
+      expect([sh.lineup[2], sh.lineup[3]].sort()).toEqual(['ari', 'miles']);
+    });
+  });
+
+  it('suggests a same-role spot (2<->3) without a warning', () => {
+    const input: PlanInput = { players: full, settings: S };
+    const { plan } = planGame(input);
+    const edited: Plan = structuredClone(plan);
+    const sh = edited.shifts[0];
+    [sh.lineup[2], sh.lineup[3]] = [sh.lineup[3], sh.lineup[2]];
+    [sh.lineup[4], sh.lineup[5]] = [sh.lineup[5], sh.lineup[4]];
+    expect(validatePlan(input, edited).warnings.filter((w) => w.code === 'unlisted-spot')).toEqual([]);
   });
 });
