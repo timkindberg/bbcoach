@@ -1316,6 +1316,72 @@ textarea.paste {
   color: #111;
 }
 
+.due-pill.ready {
+  background: var(--pause);
+  color: #111;
+  animation: ready-pulse 1s ease-in-out infinite alternate;
+}
+
+@keyframes ready-pulse {
+  from { opacity: 1; }
+  to { opacity: 0.65; }
+}
+
+.bell-btn {
+  margin-left: auto;
+  flex: none;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border-radius: 999px;
+  border: 2px solid var(--line);
+  background: var(--surface);
+  font-size: 18px;
+  opacity: 0.6;
+}
+
+.bell-btn.on {
+  opacity: 1;
+}
+
+.due-pill + .bell-btn {
+  margin-left: 0;
+}
+
+.alerts-pop {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  right: 0;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  background: var(--surface2);
+  border-radius: 12px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.6);
+}
+
+.alerts-test {
+  display: flex;
+  gap: 6px;
+}
+
+.alerts-test button {
+  flex: 1;
+  height: 48px;
+  border-radius: 10px;
+  border: 2px solid var(--line);
+  background: var(--surface);
+  font-weight: 800;
+  font-size: 14px;
+}
+
+.alerts-pop .hint {
+  margin: 0;
+}
+
 .adj-pop {
   position: absolute;
   top: 100%;

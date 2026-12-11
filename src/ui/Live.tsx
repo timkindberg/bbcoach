@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { alertCrossing } from '../domain/alerts';
 import {
   addFoul, addStat, adjustClock, applyShift, endHalf, ensurePlayer, halfElapsed, minuteStatus, moveSpot,
   nextShiftIndex, playedMs, remainingGameMs, replan, setAttendance, setOut, setPlayedMinutes, shiftTarget, spotOf, streakMs,
@@ -11,6 +12,7 @@ import { SPOTS, type Player, type Spot } from '../domain/types';
 import { useNow, useStore } from '../store';
 import { clock, Sheet } from './common';
 import { Court, type CourtToken } from './Court';
+import { playNow, playWarn, unlockAudio, useAlertPrefs, useWakeLock, type AlertPrefs } from '../sound';
 
 type Mode = 'sub' | 'foul' | StatKey;
 type Sel = { bench: string } | { spot: Spot } | null;
@@ -26,6 +28,9 @@ export function Live() {
   const [confirmEnd, setConfirmEnd] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [showAdj, setShowAdj] = useState(false);
+  const [showAlerts, setShowAlerts] = useState(false);
+  const [alerts, setAlerts] = useAlertPrefs();
+  useWakeLock(running && game?.phase !== 'final');
 
   // A half-finished sub selection shouldn't linger: a stray tap later would make a sub nobody meant.
   useEffect(() => {
@@ -86,6 +91,8 @@ export function Live() {
         : nextShift.startMin * 60000 - elapsed
     : null;
   const dueState = dueInMs === null ? null : dueInMs > 30000 ? 'soon' : dueInMs > -30000 ? 'due' : 'late';
+  const leadMs = alerts.leadSec * 1000;
+  const getReady = dueInMs !== null && leadMs > 0 && dueInMs > 0 && dueInMs <= leadMs && !preTip;
 
   const present = roster.filter((p) => game.attendance[p.id] === 'present' || game.attendance[p.id] === 'late');
   const bench = present
@@ -223,7 +230,10 @@ export function Live() {
   return (
     <div className="live">
       <header className="live-top">
-        <button className={`clock-btn ${running ? 'running' : ''}`} onClick={() => setShowAdj((x) => !x)} aria-label="Game clock, tap to adjust">
+        <button className={`clock-btn ${running ? 'running' : ''}`} onClick={() => {
+            setShowAdj((x) => !x);
+            setShowAlerts(false);
+          }} aria-label="Game clock, tap to adjust">
           <span className="half-label">{final ? 'Final' : `H${game.half + 1}`}</span>
           <span className="clock">{clock(elapsed)}</span>
         </button>
@@ -231,10 +241,22 @@ export function Live() {
           TF {game.teamFouls[game.half] ?? 0}
         </span>
         {dueState && !final && (
-          <span className={`due-pill ${dueState}`}>
-            {dueState === 'soon' ? `Sub in ${clock(dueInMs!)}` : dueState === 'due' ? 'SUB NOW' : `Sub ${clock(-dueInMs!)} late`}
+          <span className={`due-pill ${dueState} ${getReady ? 'ready' : ''}`}>
+            {getReady ? `Get ready ${clock(dueInMs!)}` : dueState === 'soon' ? `Sub in ${clock(dueInMs!)}` : dueState === 'due' ? 'SUB NOW' : `Sub ${clock(-dueInMs!)} late`}
           </span>
         )}
+        <button
+          className={`bell-btn ${alerts.on ? 'on' : ''}`}
+          onClick={() => {
+            unlockAudio();
+            setShowAlerts((x) => !x);
+            setShowAdj(false);
+          }}
+          aria-label="Sub alert sounds"
+        >
+          {alerts.on ? '🔔' : '🔕'}
+        </button>
+        {showAlerts && <AlertsPop prefs={alerts} onChange={setAlerts} onClose={() => setShowAlerts(false)} />}
         {showAdj && (
           <div className="adj-pop">
             {[-60, -30, 30, 60].map((d) => (
@@ -247,6 +269,12 @@ export function Live() {
           </div>
         )}
       </header>
+
+      <SubAlerts
+        dueInMs={running && !final && !preTip && changes.length > 0 ? dueInMs : null}
+        shiftKey={`${game.half}:${nextIdx}`}
+        prefs={alerts}
+      />
 
       <div className="court-wrap">
         <Court tokens={tokens} selected={sel && 'spot' in sel ? sel.spot : null} highlightEmpty={!!sel} onTap={tapCourt} />
@@ -483,4 +511,58 @@ function PlayersSheet({ onClose, now }: { onClose: () => void; now: number }) {
 /** 1 when the spot is in one of the player's roles (1, cutter 2/3, screener 4/5), else 0. Like-for-like subs are by role. */
 function fit(p: Player, s: Spot): number {
   return playsSpot(p, s) ? 1 : 0;
+}
+
+/** Plays the "get ready" and "sub now" sounds as the clock crosses each mark for the next planned sub. */
+function SubAlerts({ dueInMs, shiftKey, prefs }: { dueInMs: number | null; shiftKey: string; prefs: AlertPrefs }) {
+  const prev = useRef<{ key: string; ms: number | null }>({ key: shiftKey, ms: null });
+  useEffect(() => {
+    const p = prev.current.key === shiftKey ? prev.current.ms : null;
+    prev.current = { key: shiftKey, ms: dueInMs };
+    if (!prefs.on) return;
+    const kind = alertCrossing(p, dueInMs, prefs.leadSec * 1000);
+    if (kind === 'warn') playWarn(prefs.vibrate);
+    else if (kind === 'now') playNow(prefs.vibrate);
+  }, [dueInMs, shiftKey, prefs]);
+  return null;
+}
+
+function AlertsPop({ prefs, onChange, onClose }: { prefs: AlertPrefs; onChange: (p: AlertPrefs) => void; onClose: () => void }) {
+  const setLead = (n: number) => onChange({ ...prefs, leadSec: Math.min(180, Math.max(0, n)) });
+  return (
+    <div className="alerts-pop">
+      <label className="check-row">
+        <input type="checkbox" checked={prefs.on} onChange={(e) => onChange({ ...prefs, on: e.target.checked })} />
+        Sub sounds
+      </label>
+      <div className="stepper-row">
+        <span>Get-ready sound before each sub</span>
+        <div className="stepper">
+          <button type="button" onClick={() => setLead(prefs.leadSec - 15)} aria-label="Earlier warning off">
+            −
+          </button>
+          <output>{prefs.leadSec ? `${prefs.leadSec}s` : 'off'}</output>
+          <button type="button" onClick={() => setLead(prefs.leadSec + 15)} aria-label="Warn earlier">
+            +
+          </button>
+        </div>
+      </div>
+      <label className="check-row">
+        <input type="checkbox" checked={prefs.vibrate} onChange={(e) => onChange({ ...prefs, vibrate: e.target.checked })} />
+        Vibrate too (Android only)
+      </label>
+      <div className="alerts-test">
+        <button type="button" onClick={() => playWarn(prefs.vibrate)}>
+          Test get-ready
+        </button>
+        <button type="button" onClick={() => playNow(prefs.vibrate)}>
+          Test sub now
+        </button>
+        <button type="button" onClick={onClose}>
+          Done
+        </button>
+      </div>
+      <p className="hint">Keep the app open: the screen stays on while the clock runs.</p>
+    </div>
+  );
 }
