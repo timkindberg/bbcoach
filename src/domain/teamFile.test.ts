@@ -86,4 +86,11 @@ Close: 1 Leo, 2 Ari Fox, 3 Owen King
   it('points at the bad line', () => {
     expect(() => parseTeamFile('#22 Leo Park: 1\nLeo is great')).toThrow(/Line 2/);
   });
+
+  it('accepts roles instead of spot numbers', () => {
+    const file = parseTeamFile('#40 Miles: 1, cutter\n#42 Ari: Cutter (tier 3)\nTheo: screener\n#20 Danny: scr, 1');
+    expect(file.players.map((p) => p.spots)).toEqual([[1, 2, 3], [2, 3], [4, 5], [4, 5, 1]]);
+    expect(file.players[1].tier).toBe(3);
+    expect(file.players[2].name).toBe('Theo');
+  });
 });

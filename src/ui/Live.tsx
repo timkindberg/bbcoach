@@ -6,6 +6,7 @@ import {
 } from '../domain/game';
 import { fmtMin, lineupIds, lists, shiftLabel } from '../domain/planner';
 import { shortNames } from '../domain/names';
+import { playsSpot } from '../domain/roles';
 import { SPOTS, type Player, type Spot } from '../domain/types';
 import { useNow, useStore } from '../store';
 import { clock, Sheet } from './common';
@@ -479,13 +480,7 @@ function PlayersSheet({ onClose, now }: { onClose: () => void; now: number }) {
   );
 }
 
-const NEIGHBOUR: Record<Spot, Spot | null> = { 1: null, 2: 3, 3: 2, 4: 5, 5: 4 };
-
-/** How well a player suits a spot: 3 primary, 2 secondary, 1 neighbouring spot, 0 not at all. */
+/** 1 when the spot is in one of the player's roles (1, cutter 2/3, screener 4/5), else 0. Like-for-like subs are by role. */
 function fit(p: Player, s: Spot): number {
-  if (p.primarySpot === s) return 3;
-  if (p.secondarySpots.includes(s)) return 2;
-  const n = NEIGHBOUR[s];
-  if (n && (p.primarySpot === n || p.secondarySpots.includes(n))) return 1;
-  return 0;
+  return playsSpot(p, s) ? 1 : 0;
 }

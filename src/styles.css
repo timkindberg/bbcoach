@@ -477,6 +477,98 @@ h2 {
   font-weight: 600;
 }
 
+.roster-row {
+  padding: 0 6px 0 0;
+}
+
+.roster-open {
+  flex: 1;
+  min-width: 0;
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: transparent;
+  border: 0;
+  padding: 0 0 0 12px;
+  text-align: left;
+  font-size: 17px;
+  color: inherit;
+}
+
+.role-chips {
+  display: flex;
+  gap: 4px;
+}
+
+.role-chip {
+  min-width: 44px;
+  min-height: 40px;
+  border-radius: 8px;
+  border: 2px solid var(--line);
+  background: transparent;
+  color: var(--muted);
+  font-weight: 700;
+  font-size: 14px;
+  padding: 0 6px;
+}
+
+.role-chip.on {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.role-chip.role-main {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #111;
+}
+
+.role-help b {
+  color: var(--text);
+}
+
+.role-counts {
+  display: block;
+  margin-top: 4px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.role-pick {
+  display: flex;
+  gap: 8px;
+}
+
+.role-btn {
+  flex: 1;
+  min-height: 56px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  border-radius: 10px;
+  border: 2px solid var(--line);
+  background: transparent;
+  color: var(--text);
+}
+
+.role-btn small {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.role-btn.on {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #111;
+}
+
+.role-btn.on small {
+  color: #111;
+}
+
 .spot-badge {
   background: var(--surface2);
   border-radius: 8px;
