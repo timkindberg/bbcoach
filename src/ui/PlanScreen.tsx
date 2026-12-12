@@ -4,7 +4,7 @@ import {
 } from '../domain/game';
 import { cellPlayer, swapCells, type Cell } from '../domain/planEdit';
 import { fmtMin, lineupIds, shiftLabel, validatePlan } from '../domain/planner';
-import { SPOTS, type PlanWarning, type Player, type Shift, type Spot } from '../domain/types';
+import { SPOTS, type PlanWarning, type Player, type Settings, type Shift, type Spot } from '../domain/types';
 import { useStore } from '../store';
 import { LineupPicker } from './LineupPicker';
 import { shortNames } from '../domain/names';
@@ -146,12 +146,22 @@ export function PlanScreen() {
       )}
 
       {!live && (
+        <RotationKnobs
+          settings={settings}
+          onChange={(patch) => {
+            set((s) => ({ ...s, settings: { ...s.settings, ...patch } }));
+            if (game.plan) act((g) => ({ ...g, needsReplan: 'Rotation settings changed' }));
+          }}
+        />
+      )}
+
+      {!live && (
         <button className="btn big" onClick={generate} disabled={present.length < 1}>
           {game.plan ? 'Re-generate plan' : 'Generate plan'}
         </button>
       )}
       {!live && game.plan && game.needsReplan && (
-        <p className="banner warn">Attendance changed since this plan was made. Re-generate to update it.</p>
+        <p className="banner warn">{game.needsReplan} since this plan was made. Re-generate to update it.</p>
       )}
 
       {game.plan && validation && (
@@ -411,5 +421,67 @@ export function Warnings({ list, compact }: { list: PlanWarning[]; compact?: boo
         </li>
       ))}
     </ul>
+  );
+}
+
+/** m:ss for a fractional number of minutes (4 -> "4:00", 3.333 -> "3:20"). */
+function clock(min: number): string {
+  const total = Math.round(min * 60);
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
+}
+
+/** Quick rotation settings right above Generate: shift length, longest bench stint, longest court stint. */
+function RotationKnobs(props: { settings: Settings; onChange: (patch: Partial<Settings>) => void }) {
+  const { settings, onChange } = props;
+  const per = settings.shiftsPerHalf;
+  const shift = settings.halfMinutes / per;
+  const lengths = [...new Set([3, 4, 5, 6, per])].sort((a, b) => a - b);
+  const sits = [1, 2, 3];
+  const plays = [1, 2, 3, 0];
+  return (
+    <section className="knobs">
+      <h2>Rotation</h2>
+      <div className="knob">
+        <span className="knob-label">Shift length</span>
+        <div className="seg small">
+          {lengths.map((n) => (
+            <button key={n} className={per === n ? 'on' : ''} onClick={() => onChange({ shiftsPerHalf: n })}>
+              {clock(settings.halfMinutes / n)}
+            </button>
+          ))}
+        </div>
+      </div>
+      <div className="knob">
+        <span className="knob-label">Longest on the bench</span>
+        <div className="seg small">
+          {sits.map((n) => (
+            <button
+              key={n}
+              className={settings.maxConsecutiveSits === n ? 'on' : ''}
+              onClick={() => onChange({ maxConsecutiveSits: n })}
+            >
+              {clock(shift * n)}
+            </button>
+          ))}
+        </div>
+      </div>
+      <div className="knob">
+        <span className="knob-label">Longest on court</span>
+        <div className="seg small">
+          {plays.map((n) => (
+            <button
+              key={n}
+              className={settings.maxConsecutivePlays === n ? 'on' : ''}
+              onClick={() => onChange({ maxConsecutivePlays: n })}
+            >
+              {n ? clock(shift * n) : 'No limit'}
+            </button>
+          ))}
+        </div>
+      </div>
+      <p className="hint">
+        {per} shifts a half. Shorter shifts mean shorter sits and fresher legs, with more stoppages to sub.
+      </p>
+    </section>
   );
 }

@@ -51,7 +51,8 @@ const W_SECONDARY = 1; // prefer primary over secondary spots
 const W_SAME_ROLE = 2; // the other spot of a role they play (2<->3, 4<->5): just as good in the set
 const W_EVEN = 10; // per squared minute away from the mean
 const W_TIER = 4; // per squared tier point away from the average shift
-const W_SIT = 3; // per shift beyond the consecutive-sit limit
+// Long bench stints: kids get bored and cold. Just under role so the set stays intact, well above even minutes.
+const W_SIT = 2_500; // per shift beyond the consecutive-sit limit
 const W_STINT = 20; // per shift beyond the consecutive-play limit
 // Opening/closing lineups sit just under the minimum-minutes and spot-1 rules, above spot fit and evenness.
 const W_CLOSE = 5_000; // per opening/closing-lineup player missing from that shift
@@ -303,8 +304,8 @@ export function planGame(input: PlanInput): PlanResult {
   };
 
   const start = greedy();
-  let best = localSearch(start, 6000);
-  for (let r = 0; r < 5; r++) {
+  let best = localSearch(start, 12000);
+  for (let r = 0; r < 12; r++) {
     // Restart from a perturbed copy of the best so far.
     const perturbed = best.sets.map((set, s) => {
       if (lockedSets[s]) return set;
