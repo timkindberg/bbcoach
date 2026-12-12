@@ -470,3 +470,29 @@ describe('practised roles: one 1, two cutters (2/3), two screeners (4/5)', () =>
     expect(validatePlan(input, edited).warnings.filter((w) => w.code === 'unlisted-spot')).toEqual([]);
   });
 });
+
+describe('short bench stints', () => {
+  it.each([5, 6])('with %i shifts per half and a 1-shift sit limit, nobody sits two shifts in a row', (shiftsPerHalf) => {
+    const settings = { ...S, shiftsPerHalf, maxConsecutiveSits: 1 };
+    const res = planGame({ players: roster(10), settings });
+    for (const pl of roster(10)) expect(maxConsecutiveSits(res.plan, pl.id), pl.id).toBeLessThanOrEqual(1);
+    expect(res.warnings.filter((w) => w.code === 'long-sit')).toEqual([]);
+  });
+
+  it('holds the sit limit with a role-based roster and fixed start/close fives', () => {
+    // Two 1s, four cutters, four screeners; the same four kids start and close.
+    const team = [
+      p('pg1', 1), p('pg2', 1),
+      p('c1', 2, [3]), p('c2', 2, [3]), p('c3', 2, [3]), p('c4', 2, [3]),
+      p('s1', 4, [5]), p('s2', 4, [5]), p('s3', 4, [5]), p('s4', 4, [5]),
+    ];
+    const opening = { 1: 'pg1', 2: 'c1', 3: 'c2', 4: 's1', 5: 's2' };
+    const closing = { 1: 'pg1', 2: 'c1', 3: 'c2', 4: 'pg2', 5: 's2' };
+    const settings = { ...S, shiftsPerHalf: 5, maxConsecutiveSits: 1 };
+    const res = planGame({ players: team, settings, opening, closing });
+    const startAndClose = new Set(['pg1', 'c1', 'c2', 's2']);
+    for (const pl of team) {
+      expect(maxConsecutiveSits(res.plan, pl.id), pl.id).toBeLessThanOrEqual(startAndClose.has(pl.id) ? 2 : 1);
+    }
+  });
+});

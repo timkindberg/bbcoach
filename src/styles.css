@@ -1188,6 +1188,25 @@ table.summary {
 
 /* ---------- lineups / import ---------- */
 
+.knobs {
+  background: var(--surface);
+  border-radius: 12px;
+  padding: 4px 12px 2px;
+  margin: 10px 0;
+}
+
+.knob {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 8px 0;
+}
+
+.knob-label {
+  font-size: 14px;
+  color: var(--muted);
+}
+
 .lineups {
   background: var(--surface);
   border-radius: 12px;
