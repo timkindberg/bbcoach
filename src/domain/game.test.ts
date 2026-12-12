@@ -208,3 +208,21 @@ describe('free subs', () => {
 function commitAt(g: ReturnType<typeof started>, t: number) {
   return adjustClock(g, 0, t);
 }
+
+describe('subPlan', () => {
+  it('pairs bench kids with who comes off and lists spot switches separately', async () => {
+    const { subPlan } = await import('./game');
+    let g = started();
+    const [a, b, c, d, e] = [1, 2, 3, 4, 5].map((s) => g.court[s as Spot]!);
+    const bench = roster.map((p) => p.id).filter((id) => ![a, b, c, d, e].includes(id));
+    // Next shift: d moves 4 -> 5, bench[0] takes 4, e comes off; bench[1] replaces b at 2.
+    const lineup = { 1: a, 2: bench[1], 3: c, 4: bench[0], 5: d };
+    g = { ...g, plan: { shifts: [g.plan!.shifts[0], { ...g.plan!.shifts[1], lineup }] } };
+    const { subs, moves } = subPlan(g, 1);
+    expect(subs).toEqual([
+      { in: bench[1], out: b, spot: 2, fillIn: false },
+      { in: bench[0], out: e, spot: 4, fillIn: false },
+    ]);
+    expect(moves).toEqual([{ id: d, from: 4, to: 5 }]);
+  });
+});

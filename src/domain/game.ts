@@ -230,6 +230,52 @@ export function subChanges(g: Game, index: number): SpotChange[] {
   return changes;
 }
 
+export interface BenchSub {
+  /** Bench player going in (null when nobody replaces the one coming off). */
+  in: string | null;
+  /** Court player coming off (null when the spot was empty). */
+  out: string | null;
+  /** Spot the incoming player will play. */
+  spot: Spot | null;
+  /** True when the incoming player isn't the one the plan named (filled in for someone who can't play). */
+  fillIn?: boolean;
+}
+
+export interface SpotMove {
+  id: string;
+  from: Spot;
+  to: Spot;
+}
+
+/**
+ * The next sub told the way kids ask about it: who comes in from the bench, for whom, at which spot;
+ * plus kids who stay on court but switch spots, listed separately.
+ */
+export function subPlan(g: Game, index: number): { subs: BenchSub[]; moves: SpotMove[] } {
+  const target = shiftTarget(g, index);
+  const shift = g.plan?.shifts[index];
+  if (!target || !shift) return { subs: [], moves: [] };
+  const onCourt = new Set(lineupIds(g.court));
+  const staying = new Set(lineupIds(target));
+  const outs = SPOTS.filter((s) => g.court[s] && !staying.has(g.court[s]!)).map((s) => ({ id: g.court[s]!, spot: s }));
+  const ins = SPOTS.filter((s) => target[s] && !onCourt.has(target[s]!)).map((s) => ({ id: target[s]!, spot: s }));
+  const moves: SpotMove[] = [];
+  for (const s of SPOTS) {
+    const id = target[s];
+    const from = id ? spotOf(g.court, id) : undefined;
+    if (id && from && from !== s) moves.push({ id, from, to: s });
+  }
+  // Pair each incoming kid with the kid leaving their spot; otherwise with any other kid coming off.
+  const left = outs.slice();
+  const subs: BenchSub[] = ins.map((i) => {
+    const k = left.findIndex((o) => o.spot === i.spot);
+    const o = k >= 0 ? left.splice(k, 1)[0] : left.shift();
+    return { in: i.id, out: o?.id ?? null, spot: i.spot, fillIn: shift.lineup[i.spot] !== i.id };
+  });
+  for (const o of left) subs.push({ in: null, out: o.id, spot: null });
+  return { subs, moves };
+}
+
 /** Put a whole planned shift on court (skipping anyone who can't play). */
 export function applyShift(g: Game, index: number, now: number): Game {
   const c = commit(g, now);
