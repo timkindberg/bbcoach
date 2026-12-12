@@ -5,7 +5,8 @@ import {
 import { cellPlayer, swapCells, type Cell } from '../domain/planEdit';
 import { fmtMin, lineupIds, shiftLabel, shiftsInHalf, validatePlan } from '../domain/planner';
 import { SPOTS, type PlanWarning, type Player, type Settings, type Shift, type Spot } from '../domain/types';
-import { useStore } from '../store';
+import { uid, useStore } from '../store';
+import { applySavedPlan, savePlan, type SavedPlan } from '../domain/savedPlans';
 import { LineupPicker } from './LineupPicker';
 import { shortNames } from '../domain/names';
 import { LineupTable, SubSheet, Timeline } from './PlanViews';
@@ -47,12 +48,20 @@ export function PlanScreen() {
         {roster.length < 5 ? (
           <p className="empty">Add at least 5 players on the Team tab first.</p>
         ) : (
-          <button
-            className="btn big"
-            onClick={() => set((s) => ({ ...s, game: newGame(s.roster, s.settings), undo: [] }))}
-          >
-            Start a new game
-          </button>
+          <>
+            <button
+              className="btn big"
+              onClick={() => set((s) => ({ ...s, game: newGame(s.roster, s.settings), undo: [] }))}
+            >
+              Start a new game
+            </button>
+            <SavedPlans
+              saved={state.savedPlans ?? []}
+              canSave={false}
+              onUse={(sp) => set((s) => withSavedPlan(s, sp, newGame(s.roster, s.settings)))}
+              onDelete={(id) => set((s) => ({ ...s, savedPlans: (s.savedPlans ?? []).filter((x) => x.id !== id) }))}
+            />
+          </>
         )}
       </div>
     );
@@ -143,6 +152,22 @@ export function PlanScreen() {
           <h2>Closing five</h2>
           <LineupPicker players={roster} value={state.closing} onChange={(closing) => set((s) => ({ ...s, closing }))} />
         </details>
+      )}
+
+      {!live && (
+        <SavedPlans
+          saved={state.savedPlans ?? []}
+          canSave={!!game.plan}
+          onSave={(name) =>
+            set((s) =>
+              s.game
+                ? { ...s, savedPlans: savePlan(s.savedPlans ?? [], name, s.game, s.settings, s.opening, s.closing, uid()) }
+                : s,
+            )
+          }
+          onUse={(sp) => set((s) => (s.game ? withSavedPlan(s, sp, s.game) : s))}
+          onDelete={(id) => set((s) => ({ ...s, savedPlans: (s.savedPlans ?? []).filter((x) => x.id !== id) }))}
+        />
       )}
 
       {!live && (
@@ -501,5 +526,94 @@ function RotationKnobs(props: { settings: Settings; hasClosing: boolean; onChang
         shifts mean fewer subs; shorter ones mean shorter sits and fresher legs.
       </p>
     </section>
+  );
+}
+
+/** Rotation settings a saved plan brings back (league rules like halves and minutes stay as they are). */
+const ROTATION_KEYS = [
+  'shiftsPerHalf', 'shiftsByHalf', 'closingMinutes', 'minCore', 'maxSitMinutes', 'maxPlayMinutes',
+  'maxConsecutiveSits', 'maxConsecutivePlays',
+] as const;
+
+function withSavedPlan<S extends { roster: Player[]; settings: Settings; opening: unknown; closing: unknown; game: unknown; undo: unknown }>(
+  s: S,
+  sp: SavedPlan,
+  game: Parameters<typeof applySavedPlan>[0],
+): S {
+  const settings = { ...s.settings };
+  for (const k of ROTATION_KEYS) (settings as Record<string, unknown>)[k] = sp.settings[k];
+  return {
+    ...s,
+    settings,
+    opening: sp.opening,
+    closing: sp.closing,
+    game: applySavedPlan(game, sp, s.roster.map((p) => p.id)),
+    undo: [],
+  };
+}
+
+function SavedPlans(props: {
+  saved: SavedPlan[];
+  canSave: boolean;
+  onSave?: (name: string) => void;
+  onUse: (sp: SavedPlan) => void;
+  onDelete: (id: string) => void;
+}) {
+  const [name, setName] = useState('');
+  const [confirm, setConfirm] = useState<string | null>(null);
+  const [flash, setFlash] = useState<string | null>(null);
+  if (!props.onSave && !props.saved.length) return null;
+  const when = (t: number) => new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  return (
+    <details className="lineups saved-plans" open={!props.onSave && props.saved.length > 0}>
+      <summary>
+        Saved plans
+        <span className="muted" style={{ marginLeft: 8 }}>{props.saved.length ? props.saved.length : 'none yet'}</span>
+      </summary>
+      {props.onSave && (
+        <div className="save-row">
+          <input
+            placeholder={props.canSave ? 'Name this plan, e.g. Full squad' : 'Generate a plan first'}
+            value={name}
+            disabled={!props.canSave}
+            onChange={(e) => setName(e.target.value)}
+          />
+          <button
+            className="btn small"
+            disabled={!props.canSave}
+            onClick={() => {
+              props.onSave!(name);
+              setFlash(`Saved "${name.trim() || 'Plan'}"`);
+              setName('');
+            }}
+          >
+            Save
+          </button>
+        </div>
+      )}
+      {flash && <p className="hint">{flash}. Saving with the same name replaces it.</p>}
+      {props.saved.length > 0 && (
+        <ul className="saved-list">
+          {props.saved.map((sp) => (
+            <li key={sp.id}>
+              <span className="saved-name">
+                {sp.name}
+                <span className="muted"> · {when(sp.savedAt)}</span>
+              </span>
+              <button className="btn small" onClick={() => { props.onUse(sp); setFlash(`Using "${sp.name}"`); }}>
+                Use
+              </button>
+              <button
+                className={`btn small ${confirm === sp.id ? 'danger' : 'ghost'}`}
+                onClick={() => (confirm === sp.id ? (props.onDelete(sp.id), setConfirm(null)) : setConfirm(sp.id))}
+              >
+                {confirm === sp.id ? 'Sure?' : 'Delete'}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <p className="hint">Saved on this phone. Using one brings back its plan, who's here, start/close fives and rotation settings.</p>
+    </details>
   );
 }

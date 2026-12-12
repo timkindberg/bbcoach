@@ -1199,6 +1199,37 @@ table.summary {
 
 /* ---------- lineups / import ---------- */
 
+.save-row {
+  display: flex;
+  gap: 8px;
+  margin: 6px 0;
+}
+
+.save-row input {
+  flex: 1;
+  min-width: 0;
+}
+
+.saved-list {
+  list-style: none;
+  padding: 0;
+  margin: 6px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.saved-list li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.saved-name {
+  flex: 1;
+  font-weight: 700;
+}
+
 .knobs {
   background: var(--surface);
   border-radius: 12px;
