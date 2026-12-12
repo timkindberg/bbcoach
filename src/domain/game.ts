@@ -34,6 +34,8 @@ export interface Game {
   timeoutsUsed: number[];
   /** Set when reality drifted from the plan (foul-out, injury, arrival) and a re-plan would help. */
   needsReplan?: string;
+  /** Free subs: the coach subs by hand and the plan stops prompting (offered once every kid has the minimum). */
+  manual?: boolean;
 }
 
 export function newGame(roster: Player[], settings: Settings, now = Date.now()): Game {
@@ -228,6 +230,52 @@ export function subChanges(g: Game, index: number): SpotChange[] {
   return changes;
 }
 
+export interface BenchSub {
+  /** Bench player going in (null when nobody replaces the one coming off). */
+  in: string | null;
+  /** Court player coming off (null when the spot was empty). */
+  out: string | null;
+  /** Spot the incoming player will play. */
+  spot: Spot | null;
+  /** True when the incoming player isn't the one the plan named (filled in for someone who can't play). */
+  fillIn?: boolean;
+}
+
+export interface SpotMove {
+  id: string;
+  from: Spot;
+  to: Spot;
+}
+
+/**
+ * The next sub told the way kids ask about it: who comes in from the bench, for whom, at which spot;
+ * plus kids who stay on court but switch spots, listed separately.
+ */
+export function subPlan(g: Game, index: number): { subs: BenchSub[]; moves: SpotMove[] } {
+  const target = shiftTarget(g, index);
+  const shift = g.plan?.shifts[index];
+  if (!target || !shift) return { subs: [], moves: [] };
+  const onCourt = new Set(lineupIds(g.court));
+  const staying = new Set(lineupIds(target));
+  const outs = SPOTS.filter((s) => g.court[s] && !staying.has(g.court[s]!)).map((s) => ({ id: g.court[s]!, spot: s }));
+  const ins = SPOTS.filter((s) => target[s] && !onCourt.has(target[s]!)).map((s) => ({ id: target[s]!, spot: s }));
+  const moves: SpotMove[] = [];
+  for (const s of SPOTS) {
+    const id = target[s];
+    const from = id ? spotOf(g.court, id) : undefined;
+    if (id && from && from !== s) moves.push({ id, from, to: s });
+  }
+  // Pair each incoming kid with the kid leaving their spot; otherwise with any other kid coming off.
+  const left = outs.slice();
+  const subs: BenchSub[] = ins.map((i) => {
+    const k = left.findIndex((o) => o.spot === i.spot);
+    const o = k >= 0 ? left.splice(k, 1)[0] : left.shift();
+    return { in: i.id, out: o?.id ?? null, spot: i.spot, fillIn: shift.lineup[i.spot] !== i.id };
+  });
+  for (const o of left) subs.push({ in: null, out: o.id, spot: null });
+  return { subs, moves };
+}
+
 /** Put a whole planned shift on court (skipping anyone who can't play). */
 export function applyShift(g: Game, index: number, now: number): Game {
   const c = commit(g, now);
@@ -326,6 +374,20 @@ export function minuteStatus(played: number, remaining: number, settings: Settin
   return 'ok';
 }
 
+/**
+ * League-minimum progress for the kids who can still play: how many have reached the minimum,
+ * and who is still short (with minutes still needed), neediest first.
+ */
+export function minimumsProgress(g: Game, settings: Settings, now: number) {
+  const ids = Object.keys(g.attendance).filter((id) => (g.attendance[id] === 'present' || (g.attendance[id] === 'late' && g.half > 0)) && !g.players[id]?.out);
+  const goal = settings.minMinutes * 60000;
+  const short = ids
+    .map((id) => ({ id, needMs: goal - playedMs(g, id, now) }))
+    .filter((x) => x.needMs > 0)
+    .sort((a, b) => b.needMs - a.needMs);
+  return { total: ids.length, met: ids.length - short.length, short, allMet: ids.length > 0 && short.length === 0 };
+}
+
 // ---------- planning ----------
 
 export function presentPlayers(roster: Player[], g: Game): Player[] {
@@ -373,6 +435,21 @@ export function replan(roster: Player[], g: Game, settings: Settings, now: numbe
   const newFuture = result.plan.shifts.slice(slots.length - future.length);
   const shifts = [...plan.shifts.slice(0, g.appliedShift + 1), ...newFuture];
   return { plan: { shifts }, warnings: result.warnings, minutes: result.minutes };
+}
+
+/**
+ * Leave free subs and follow a plan again: skip planned shifts whose time has passed, then
+ * re-plan the rest of the game around who is on court now.
+ */
+export function resumePlan(roster: Player[], g: Game, settings: Settings, now: number, closing?: Lineup | null) {
+  const elapsed = halfElapsed(g, now);
+  let applied = g.appliedShift;
+  (g.plan?.shifts ?? []).forEach((sh, i) => {
+    if (i > applied && (sh.half < g.half || (sh.half === g.half && sh.startMin * 60000 <= elapsed))) applied = i;
+  });
+  const base: Game = { ...g, appliedShift: applied, manual: undefined };
+  const res = replan(roster, base, settings, now, closing);
+  return { game: { ...base, plan: res.plan, needsReplan: undefined }, warnings: res.warnings };
 }
 
 export interface SummaryRow {
