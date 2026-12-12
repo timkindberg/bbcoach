@@ -27,6 +27,10 @@ export interface Settings {
   shiftsByHalf?: number[];
   /** How long the closing five should be on at the end of the game (0 = just the last shift). */
   closingMinutes?: number;
+  /** Longest a kid should sit in a row, in minutes. Replaces maxConsecutiveSits when set. */
+  maxSitMinutes?: number;
+  /** Longest a kid should play in a row, in minutes (0 = no limit; halftime doesn't reset it). Replaces maxConsecutivePlays when set. */
+  maxPlayMinutes?: number;
   /** Fewest core players on court in every shift (0 = off). */
   minCore?: number;
   maxConsecutiveSits: number;

@@ -184,6 +184,7 @@ export function PlanScreen() {
               minMinutes: settings.minMinutes,
               current: live ? game.appliedShift : -1,
               played: (i: number) => locked(i) && i !== game.appliedShift,
+              maxPlayMin: settings.maxPlayMinutes,
             };
             return (
               <>
@@ -455,11 +456,6 @@ function RotationKnobs(props: { settings: Settings; hasClosing: boolean; onChang
   const halves = Array.from({ length: settings.halves }, (_, h) => h);
   const counts = halves.map((h) => shiftsInHalf(settings, h));
   const setCount = (h: number, n: number) => onChange({ shiftsByHalf: halves.map((x) => (x === h ? n : counts[x])) });
-  const shiftWord = (n: number) => (n === 1 ? '1 shift' : `${n} shifts`);
-  const uniform = counts.every((c) => c === counts[0]);
-  const shiftMin = settings.halfMinutes / counts[0];
-  // With one shift length everywhere, show stints in minutes; with mixed lengths, in shifts.
-  const stint = (n: number) => (uniform ? clock(shiftMin * n) : shiftWord(n));
   return (
     <section className="knobs">
       <h2>Rotation</h2>
@@ -490,15 +486,15 @@ function RotationKnobs(props: { settings: Settings; hasClosing: boolean; onChang
       />
       <Knob
         label="Longest on the bench"
-        value={settings.maxConsecutiveSits}
-        options={[1, 2, 3].map((n) => ({ v: n, label: stint(n) }))}
-        onPick={(v) => onChange({ maxConsecutiveSits: v })}
+        value={settings.maxSitMinutes ?? -1}
+        options={[5, 8, 10, 15].map((n) => ({ v: n, label: clock(n) }))}
+        onPick={(v) => onChange({ maxSitMinutes: v })}
       />
       <Knob
-        label="Longest on court"
-        value={settings.maxConsecutivePlays}
-        options={[1, 2, 3, 0].map((n) => ({ v: n, label: n ? stint(n) : 'No limit' }))}
-        onPick={(v) => onChange({ maxConsecutivePlays: v })}
+        label="Longest on court (halftime doesn't reset it)"
+        value={settings.maxPlayMinutes ?? -1}
+        options={[5, 8, 10, 15, 0].map((n) => ({ v: n, label: n ? clock(n) : 'No limit' }))}
+        onPick={(v) => onChange({ maxPlayMinutes: v })}
       />
       <p className="hint">
         {counts.map((c, h) => `${c} shift${c === 1 ? '' : 's'} in the ${HALF_NAME[h] ?? `period ${h + 1}`}`).join(', ')}. Longer

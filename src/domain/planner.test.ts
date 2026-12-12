@@ -539,3 +539,33 @@ describe("Greg's game shape", () => {
     expect(warnings.some((w) => w.code === 'few-core' && w.shift === 0)).toBe(true);
   });
 });
+
+describe('minute-based stint limits', () => {
+  it('keeps kids from playing or sitting past the limits in minutes, across halftime too', () => {
+    const settings = { ...S, shiftsByHalf: [2, 4], maxSitMinutes: 10, maxPlayMinutes: 10 };
+    const res = planGame({ players: roster(10), settings });
+    for (const pl of roster(10)) {
+      let on = 0;
+      let off = 0;
+      for (const sh of res.plan.shifts) {
+        if (onCourt(res.plan, res.plan.shifts.indexOf(sh)).includes(pl.id)) {
+          on += sh.durationMin;
+          off = 0;
+        } else {
+          off += sh.durationMin;
+          on = 0;
+        }
+        expect(on, `${pl.id} on`).toBeLessThanOrEqual(10);
+        expect(off, `${pl.id} off`).toBeLessThanOrEqual(10);
+      }
+    }
+    expect(res.warnings.filter((w) => w.code === 'long-stint' || w.code === 'long-sit')).toEqual([]);
+  });
+
+  it('warns in minutes', () => {
+    const settings = { ...S, maxPlayMinutes: 5 };
+    const plan = { shifts: makeShiftSlots(settings).map((s) => ({ ...s, lineup: { 1: 'ava', 2: 'ben', 3: 'cal', 4: 'dee', 5: 'eli' } })) };
+    const { warnings } = validatePlan({ players: roster(5), settings }, plan);
+    expect(warnings.find((w) => w.code === 'long-stint')?.message).toBe('ava plays 10 min in a row (through H1 5:00).');
+  });
+});

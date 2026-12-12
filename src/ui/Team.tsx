@@ -298,6 +298,9 @@ function SettingsSheet(props: { settings: Settings; onChange: (s: Settings) => v
               [f.key]: Math.min(f.max, Math.max(f.min, n)),
               // One shift count for every half replaces any per-half counts from the Plan screen.
               ...(f.key === 'shiftsPerHalf' || f.key === 'halves' ? { shiftsByHalf: undefined } : {}),
+              // The shift-count stint limits replace the Plan screen's minute limits.
+              ...(f.key === 'maxConsecutiveSits' ? { maxSitMinutes: undefined } : {}),
+              ...(f.key === 'maxConsecutivePlays' ? { maxPlayMinutes: undefined } : {}),
             });
           return (
             <div className="stepper-row" key={f.key}>
