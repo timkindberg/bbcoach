@@ -175,3 +175,36 @@ describe('ending a half', () => {
     expect(new Set(lineupIds(g.court))).toEqual(new Set(lineupIds(g.plan!.shifts[h2].lineup)));
   });
 });
+
+describe('minimumsProgress', () => {
+  it('counts kids at the league minimum and lists who is short', async () => {
+    const { minimumsProgress } = await import('./game');
+    let g = toggleClock(started(), 0);
+    const court = lineupIds(g.court);
+    let p = minimumsProgress(g, S, 0);
+    expect(p).toMatchObject({ total: roster.length, met: 0, allMet: false });
+    p = minimumsProgress(g, S, S.minMinutes * MIN);
+    expect(p.met).toBe(court.length);
+    expect(p.short.map((x) => x.id).sort()).toEqual(roster.map((r) => r.id).filter((id) => !court.includes(id)).sort());
+    // Fouled-out kids and kids who aren't here don't hold it up.
+    g = { ...g, attendance: { ...g.attendance, [p.short[0].id]: 'absent' } };
+    for (const id of p.short.slice(1).map((x) => x.id)) g = { ...g, players: { ...g.players, [id]: { ...g.players[id], out: 'fouled' } } };
+    expect(minimumsProgress(g, S, S.minMinutes * MIN).allMet).toBe(true);
+  });
+});
+
+describe('free subs', () => {
+  it('back to plan skips shifts whose time has passed', async () => {
+    const { resumePlan } = await import('./game');
+    let g = toggleClock(started(), 0);
+    g = { ...commitAt(g, 12 * MIN), manual: true };
+    const { game } = resumePlan(roster, g, S, 12 * MIN);
+    expect(game.manual).toBeUndefined();
+    const next = game.plan!.shifts[game.appliedShift + 1];
+    expect(next.half > 0 || next.startMin * MIN > 12 * MIN).toBe(true);
+  });
+});
+
+function commitAt(g: ReturnType<typeof started>, t: number) {
+  return adjustClock(g, 0, t);
+}

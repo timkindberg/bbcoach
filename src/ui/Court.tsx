@@ -19,6 +19,8 @@ export interface CourtToken {
   dim?: boolean;
   /** Replaces the minutes line. */
   subText?: string;
+  /** Who takes this spot at the next sub, drawn as a ghost chip stuck to this one. */
+  ghost?: string;
 }
 
 // Basket at the top, as if standing at half court facing the hoop.
@@ -33,11 +35,21 @@ const POS: Record<Spot, [number, number]> = {
 
 const W = 32;
 const H = 17;
+const GW = 30;
+const GH = 11;
+
+/** Ghost chips hang under their spot, except spot 1 (bottom of the court), whose ghost sits just above it, clear of its OUT tag. */
+function ghostBox(s: Spot): [number, number] {
+  const [cx, cy] = POS[s];
+  return [cx - GW / 2, s === 1 ? cy - H / 2 - GH - 2.5 : cy + H / 2 - 1.5];
+}
 
 export function Court(props: {
   tokens: Partial<Record<Spot, CourtToken | null>>;
   selected: Spot | null;
   highlightEmpty: boolean;
+  /** Ghost chips for empty spots (a token carries its own). */
+  ghosts?: Partial<Record<Spot, string>>;
   onTap: (s: Spot) => void;
 }) {
   return (
@@ -103,6 +115,29 @@ export function Court(props: {
                 empty
               </text>
             )}
+          </g>
+        );
+      })}
+      {SPOTS.map((s) => {
+        const g = props.tokens[s]?.ghost ?? (props.ghosts?.[s] || undefined);
+        if (!g) return null;
+        const [x, y] = ghostBox(s);
+        return (
+          <g key={`g${s}`} className="ghost" onClick={() => props.onTap(s)} aria-label={`${g} goes in at spot ${s}`}>
+            {s === 1 && <line x1={x + GW / 2} y1={y + GH} x2={x + GW / 2} y2={y + GH + 4} className="ghost-link" />}
+            <rect x={x} y={y} width={GW} height={GH} rx="2.5" className="ghost-bg" />
+            <rect x={x + 1.4} y={y + 2.3} width="7.6" height={GH - 4.6} rx="1.2" className="ghost-tag" />
+            <text x={x + 5.2} y={y + GH / 2 + 1.3} className="ghost-tag-text">
+              IN
+            </text>
+            <text
+              x={x + 9 + (GW - 9) / 2}
+              y={y + GH / 2 + 1.9}
+              className="ghost-name"
+              {...(g.length > 5 ? { textLength: GW - 11.5, lengthAdjust: 'spacingAndGlyphs' } : {})}
+            >
+              {g}
+            </text>
           </g>
         );
       })}

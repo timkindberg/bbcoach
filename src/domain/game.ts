@@ -34,6 +34,8 @@ export interface Game {
   timeoutsUsed: number[];
   /** Set when reality drifted from the plan (foul-out, injury, arrival) and a re-plan would help. */
   needsReplan?: string;
+  /** Free subs: the coach subs by hand and the plan stops prompting (offered once every kid has the minimum). */
+  manual?: boolean;
 }
 
 export function newGame(roster: Player[], settings: Settings, now = Date.now()): Game {
@@ -326,6 +328,20 @@ export function minuteStatus(played: number, remaining: number, settings: Settin
   return 'ok';
 }
 
+/**
+ * League-minimum progress for the kids who can still play: how many have reached the minimum,
+ * and who is still short (with minutes still needed), neediest first.
+ */
+export function minimumsProgress(g: Game, settings: Settings, now: number) {
+  const ids = Object.keys(g.attendance).filter((id) => (g.attendance[id] === 'present' || (g.attendance[id] === 'late' && g.half > 0)) && !g.players[id]?.out);
+  const goal = settings.minMinutes * 60000;
+  const short = ids
+    .map((id) => ({ id, needMs: goal - playedMs(g, id, now) }))
+    .filter((x) => x.needMs > 0)
+    .sort((a, b) => b.needMs - a.needMs);
+  return { total: ids.length, met: ids.length - short.length, short, allMet: ids.length > 0 && short.length === 0 };
+}
+
 // ---------- planning ----------
 
 export function presentPlayers(roster: Player[], g: Game): Player[] {
@@ -373,6 +389,21 @@ export function replan(roster: Player[], g: Game, settings: Settings, now: numbe
   const newFuture = result.plan.shifts.slice(slots.length - future.length);
   const shifts = [...plan.shifts.slice(0, g.appliedShift + 1), ...newFuture];
   return { plan: { shifts }, warnings: result.warnings, minutes: result.minutes };
+}
+
+/**
+ * Leave free subs and follow a plan again: skip planned shifts whose time has passed, then
+ * re-plan the rest of the game around who is on court now.
+ */
+export function resumePlan(roster: Player[], g: Game, settings: Settings, now: number, closing?: Lineup | null) {
+  const elapsed = halfElapsed(g, now);
+  let applied = g.appliedShift;
+  (g.plan?.shifts ?? []).forEach((sh, i) => {
+    if (i > applied && (sh.half < g.half || (sh.half === g.half && sh.startMin * 60000 <= elapsed))) applied = i;
+  });
+  const base: Game = { ...g, appliedShift: applied, manual: undefined };
+  const res = replan(roster, base, settings, now, closing);
+  return { game: { ...base, plan: res.plan, needsReplan: undefined }, warnings: res.warnings };
 }
 
 export interface SummaryRow {
