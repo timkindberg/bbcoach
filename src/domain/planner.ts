@@ -55,7 +55,7 @@ const W_TIER = 4; // per squared tier point away from the average shift
 const W_SIT = 2_500; // per shift beyond the consecutive-sit limit
 const W_STINT = 20; // per shift beyond the consecutive-play limit
 // Opening/closing lineups sit just under the minimum-minutes and spot-1 rules, above spot fit and evenness.
-const W_CLOSE = 5_000; // per opening/closing-lineup player missing from that shift
+const W_CLOSE = 12_000; // per opening/closing-lineup player missing from that shift (beats a couple of long-sit penalties)
 
 export function lists(player: Player, spot: Spot): boolean {
   return player.primarySpot === spot || player.secondarySpots.includes(spot);
