@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { alertCrossing } from '../domain/alerts';
 import {
-  addFoul, addStat, adjustClock, applyShift, endHalf, ensurePlayer, halfElapsed, minuteStatus, moveSpot,
+  addFoul, addStat, adjustClock, applyShift, endHalf, ensurePlayer, halfElapsed, minimumsProgress, resumePlan, minuteStatus, moveSpot,
   nextShiftIndex, noChangeShiftDue, playedMs, remainingGameMs, replan, setAttendance, setOut, setPlayedMinutes, shiftTarget, spotOf, streakMs,
-  subChanges, subIn, toggleClock, useTimeout, STAT_LABELS, type MinuteStatus, type StatKey,
+  subChanges, subIn, subPlan, toggleClock, useTimeout, STAT_LABELS, type MinuteStatus, type StatKey,
 } from '../domain/game';
 import { fmtMin, lineupIds, lists, shiftLabel } from '../domain/planner';
 import { shortNames } from '../domain/names';
@@ -79,16 +79,20 @@ export function Live() {
   const courtIds = lineupIds(game.court);
   const status = (id: string): MinuteStatus => minuteStatus(playedMs(game, id, now), remaining, settings);
   const final = game.phase === 'final';
+  // Free subs: once every kid has the league minimum the coach can stop following the plan.
+  const manual = !!game.manual && !final;
+  const mins10 = minimumsProgress(game, settings, now);
 
   // Before the ball goes up in a half, just show who takes the floor: no OUT/IN marks yet.
   const preTip = !final && !running && game.halfElapsedMs === 0;
-  const nextIdx = nextShiftIndex(game);
+  const nextIdx = manual ? null : nextShiftIndex(game);
   const nextShift = nextIdx !== null ? game.plan!.shifts[nextIdx] : null;
   const changes = nextIdx !== null ? subChanges(game, nextIdx) : [];
   const target = nextIdx !== null ? shiftTarget(game, nextIdx) : null;
   const targetIds = target ? lineupIds(target) : [];
   const goingOut = new Set(preTip ? [] : courtIds.filter((id) => target && !targetIds.includes(id)));
-  const comingIn = new Map(preTip ? [] : changes.filter((c) => c.in && !c.inFrom).map((c) => [c.in!, c.spot]));
+  const plan = nextIdx !== null ? subPlan(game, nextIdx) : { subs: [], moves: [] };
+  const comingIn = new Map(preTip ? [] : plan.subs.filter((c) => c.in).map((c) => [c.in!, c]));
   // A planned shift that keeps the same five on (e.g. the closing five's second shift) isn't a sub.
   const noChange = !!nextShift && nextShift.half === game.half && changes.length === 0 && !preTip;
   // Time until the next sub: negative when it's late. Next half's first shift is due at the break.
@@ -110,7 +114,7 @@ export function Live() {
       const na = comingIn.has(a.id);
       const nb = comingIn.has(b.id);
       if (na !== nb) return na ? -1 : 1;
-      if (na && nb) return comingIn.get(a.id)! - comingIn.get(b.id)!;
+      if (na && nb) return (comingIn.get(a.id)!.spot ?? 0) - (comingIn.get(b.id)!.spot ?? 0);
       if (!!game.players[a.id]?.out !== !!game.players[b.id]?.out) return game.players[a.id]?.out ? 1 : -1;
       return playedMs(game, a.id, now) - playedMs(game, b.id, now);
     });
@@ -246,8 +250,11 @@ export function Live() {
           <span className="half-label">{final ? 'Final' : `H${game.half + 1}`}</span>
           <span className="clock">{clock(elapsed)}</span>
         </button>
-        <span className="top-meta">
-          TF {game.teamFouls[game.half] ?? 0}
+        <span className="top-meta stack">
+          <span>TF {game.teamFouls[game.half] ?? 0}</span>
+          <span className={`mins-pill ${mins10.allMet ? 'met' : ''}`} title={`${mins10.met} of ${mins10.total} kids have ${settings.minMinutes} min`}>
+            {mins10.allMet ? `✓ ${settings.minMinutes}m` : `${settings.minMinutes}m ${mins10.met}/${mins10.total}`}
+          </span>
         </span>
         {dueState && !final && (
           <span className={`due-pill ${dueState} ${getReady ? 'ready' : ''}`}>
@@ -290,7 +297,40 @@ export function Live() {
         {(hint || toast) && <div className={`court-hint ${toast && !hint ? 'toast' : ''}`}>{hint ?? toast}</div>}
       </div>
 
-      {game.needsReplan ? (
+      {!manual && !final && !preTip && mins10.allMet && (
+        <div className="mins-met">
+          <span>
+            <b>✓ All kids have {settings.minMinutes} min</b>
+          </span>
+          <button className="btn small go" onClick={() => {
+              act((g) => ({ ...g, manual: true }));
+              setSel(null);
+              setToast('Free subs: tap a kid on court, then who goes in.');
+            }}>
+            Free subs
+          </button>
+        </div>
+      )}
+      {manual ? (
+        <div className="next-card free">
+          <div className="next-head">
+            <span className="next-title">Free subs</span>
+            <button className="btn small ghost" onClick={() => {
+                const res = resumePlan(roster, game, settings, Date.now(), state.closing);
+                act(() => res.game);
+                const high = res.warnings.filter((w) => w.level === 'high');
+                setToast(high.length ? `Back on the plan. ⚠ ${high[0].message}` : 'Back on the plan for the rest of the game.');
+              }}>
+              Back to plan
+            </button>
+          </div>
+          <p className="sub-same">
+            {mins10.short.length
+              ? `⚠ Still short: ${mins10.short.map((x) => `${nm(x.id)} ${fmtMin(x.needMs / 60000)}m`).join(', ')}`
+              : 'No planned subs. Tap a kid on court, then who goes in.'}
+          </p>
+        </div>
+      ) : game.needsReplan ? (
         <div className="next-card replan">
           <div className="next-head">
             <span>
@@ -333,19 +373,30 @@ export function Live() {
             )}
           </div>
           {changes.length ? (
-            <ul className="sub-rows">
-              {changes.map((c) => (
-                <li key={c.spot}>
-                  <span className="chip-spot">{c.spot}</span>
-                  <span className={`sub-out ${c.out && targetIds.includes(c.out) ? 'moves' : ''}`}>{c.out ? nm(c.out) : 'empty'}</span>
-                  <span className="sub-arrow">→</span>
-                  <span className="sub-in">
-                    {c.in ? nm(c.in) : 'nobody'}
-                    {c.inFrom ? <span className="sub-note"> from {c.inFrom}</span> : c.fillIn ? <span className="sub-note"> fill-in</span> : null}
-                  </span>
-                </li>
-              ))}
-            </ul>
+            <>
+              <ul className="sub-rows">
+                {plan.subs.map((c) => (
+                  <li key={`${c.in}-${c.out}`}>
+                    {c.spot ? <span className="chip-spot">{c.spot}</span> : <span />}
+                    <span className="sub-in">
+                      {c.in ? nm(c.in) : 'nobody'}
+                      {c.fillIn ? <span className="sub-note"> fill-in</span> : null}
+                    </span>
+                    <span className="sub-arrow">{c.out ? (c.in ? 'for' : '') : 'in'}</span>
+                    <span className="sub-out">{c.out ? nm(c.out) : ''}</span>
+                  </li>
+                ))}
+              </ul>
+              {plan.moves.length > 0 && (
+                <ul className="move-rows">
+                  {plan.moves.map((m) => (
+                    <li key={m.id}>
+                      <b>{nm(m.id)}</b> moves {m.from} → {m.to}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </>
           ) : (
             <p className="sub-same">Same five stay on.</p>
           )}
@@ -362,12 +413,12 @@ export function Live() {
           const ms = playedMs(game, p.id, now);
           const st = status(p.id);
           const need = settings.minMinutes - ms / 60000;
-          const inSpot = comingIn.get(p.id);
+          const inChange = comingIn.get(p.id);
           const notHere = game.attendance[p.id] === 'late' && game.half === 0;
           return (
             <button
               key={p.id}
-              className={`chip st-${st} ${sel && 'bench' in sel && sel.bench === p.id ? 'sel' : ''} ${ps.out || notHere ? 'out' : ''} ${inSpot ? 'queued' : ''} ${bestBench === p.id ? 'pick' : ''} ${selSpot !== null && fit(p, selSpot) === 0 ? 'dim' : ''}`}
+              className={`chip st-${st} ${sel && 'bench' in sel && sel.bench === p.id ? 'sel' : ''} ${ps.out || notHere ? 'out' : ''} ${inChange ? 'queued' : ''} ${bestBench === p.id ? 'pick' : ''} ${selSpot !== null && fit(p, selSpot) === 0 ? 'dim' : ''}`}
               onClick={() => tapBench(p)}
             >
               <span className="chip-name">{nm(p.id)}</span>
@@ -381,8 +432,15 @@ export function Live() {
                       : `${fmtMin(ms / 60000)}m`}
                 {selSpot === null && !ps.out && !notHere && (st === 'warn' || st === 'danger') && <span className="need"> -{fmtMin(need)}</span>}
                 {!ps.out && ps.fouls > 0 && ` F${ps.fouls}`}
+                {inChange?.spot && bestBench !== p.id && <span className="tag-spot">{inChange.spot}</span>}
               </span>
-              {bestBench === p.id ? <span className="pick-chip">BEST</span> : inSpot ? <span className="in-tag">IN→{inSpot}</span> : null}
+              {bestBench === p.id ? (
+                <span className="pick-chip">BEST</span>
+              ) : inChange ? (
+                <span className="in-tag">
+                  {inChange.out ? `for ${nm(inChange.out)}` : 'in'}
+                </span>
+              ) : null}
             </button>
           );
         })}

@@ -203,3 +203,54 @@ describe('per-half shift counts', () => {
     expect(pregameInput(roster, g, settings).availability).toEqual({ hal: { from: 2 } });
   });
 });
+
+describe('minimumsProgress', () => {
+  it('counts kids at the league minimum and lists who is short', async () => {
+    const { minimumsProgress } = await import('./game');
+    let g = toggleClock(started(), 0);
+    const court = lineupIds(g.court);
+    let p = minimumsProgress(g, S, 0);
+    expect(p).toMatchObject({ total: roster.length, met: 0, allMet: false });
+    p = minimumsProgress(g, S, S.minMinutes * MIN);
+    expect(p.met).toBe(court.length);
+    expect(p.short.map((x) => x.id).sort()).toEqual(roster.map((r) => r.id).filter((id) => !court.includes(id)).sort());
+    // Fouled-out kids and kids who aren't here don't hold it up.
+    g = { ...g, attendance: { ...g.attendance, [p.short[0].id]: 'absent' } };
+    for (const id of p.short.slice(1).map((x) => x.id)) g = { ...g, players: { ...g.players, [id]: { ...g.players[id], out: 'fouled' } } };
+    expect(minimumsProgress(g, S, S.minMinutes * MIN).allMet).toBe(true);
+  });
+});
+
+describe('free subs', () => {
+  it('back to plan skips shifts whose time has passed', async () => {
+    const { resumePlan } = await import('./game');
+    let g = toggleClock(started(), 0);
+    g = { ...commitAt(g, 12 * MIN), manual: true };
+    const { game } = resumePlan(roster, g, S, 12 * MIN);
+    expect(game.manual).toBeUndefined();
+    const next = game.plan!.shifts[game.appliedShift + 1];
+    expect(next.half > 0 || next.startMin * MIN > 12 * MIN).toBe(true);
+  });
+});
+
+function commitAt(g: ReturnType<typeof started>, t: number) {
+  return adjustClock(g, 0, t);
+}
+
+describe('subPlan', () => {
+  it('pairs bench kids with who comes off and lists spot switches separately', async () => {
+    const { subPlan } = await import('./game');
+    let g = started();
+    const [a, b, c, d, e] = [1, 2, 3, 4, 5].map((s) => g.court[s as Spot]!);
+    const bench = roster.map((p) => p.id).filter((id) => ![a, b, c, d, e].includes(id));
+    // Next shift: d moves 4 -> 5, bench[0] takes 4, e comes off; bench[1] replaces b at 2.
+    const lineup = { 1: a, 2: bench[1], 3: c, 4: bench[0], 5: d };
+    g = { ...g, plan: { shifts: [g.plan!.shifts[0], { ...g.plan!.shifts[1], lineup }] } };
+    const { subs, moves } = subPlan(g, 1);
+    expect(subs).toEqual([
+      { in: bench[1], out: b, spot: 2, fillIn: false },
+      { in: bench[0], out: e, spot: 4, fillIn: false },
+    ]);
+    expect(moves).toEqual([{ id: d, from: 4, to: 5 }]);
+  });
+});
