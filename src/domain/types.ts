@@ -11,6 +11,8 @@ export interface Player {
   secondarySpots: Spot[];
   /** Optional skill tier, used only for balancing shifts. */
   tier?: Tier;
+  /** One of the coach's core players; plans keep a minimum number of them on court. */
+  core?: boolean;
 }
 
 export interface Settings {
@@ -21,6 +23,12 @@ export interface Settings {
   foulOutAt: number;
   timeoutsPerHalf: number;
   shiftsPerHalf: number;
+  /** Shifts in each half (e.g. [2, 4]: two 10-minute units, then 5-minute shifts). Overrides shiftsPerHalf. */
+  shiftsByHalf?: number[];
+  /** How long the closing five should be on at the end of the game (0 = just the last shift). */
+  closingMinutes?: number;
+  /** Fewest core players on court in every shift (0 = off). */
+  minCore?: number;
   maxConsecutiveSits: number;
   /** Most shifts a player should play in a row (halftime does not reset it). */
   maxConsecutivePlays: number;
@@ -67,7 +75,8 @@ export type WarningCode =
   | 'short-handed'
   | 'unavailable'
   | 'duplicate'
-  | 'closing';
+  | 'closing'
+  | 'few-core';
 
 export interface PlanWarning {
   code: WarningCode;

@@ -524,6 +524,17 @@ h2 {
   color: #111;
 }
 
+.role-chip.core-chip {
+  min-width: 38px;
+  margin-left: 4px;
+}
+
+.role-chip.core-chip.on {
+  border-color: #f5c542;
+  background: #f5c542;
+  color: #111;
+}
+
 .role-help b {
   color: var(--text);
 }

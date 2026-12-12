@@ -6,7 +6,7 @@ import { SPOTS, type Lineup, type Player, type Spot, type Tier } from './types.j
  * `opening` / `closing` map spot -> player name (the starting five and the five to finish games).
  */
 export interface TeamFile {
-  players: { name: string; number?: string; spots: number[]; tier?: number }[];
+  players: { name: string; number?: string; spots: number[]; tier?: number; core?: boolean }[];
   opening?: Record<string, string>;
   closing?: Record<string, string>;
 }
@@ -65,6 +65,7 @@ function parseSpots(text: string): number[] {
  *
  *   #22 Leo Shova: 1
  *   #42 Ari Proctor: cutter (tier 3)
+ *   #24 Owen K: cutter (core)
  *   #5 Theo Socrates: screener
  *   #40 Miles: 1, cutter
  *   Start: 1 Leo, 2 Miles, 3 Ari, 4 Wayne, 5 Roman
@@ -90,13 +91,19 @@ export function parseTeamText(text: string): TeamFile {
       else file.closing = lu;
       return;
     }
-    const pm = line.match(PLAYER_LINE) ?? line.match(PLAYER_LINE_NO_NUMBER);
+    // "(core)" or ", core" after the colon marks one of the coach's core players.
+    const colon = line.indexOf(':');
+    const after = colon < 0 ? '' : line.slice(colon + 1);
+    const core = /\bcore\b/i.test(after);
+    const plain = core ? line.slice(0, colon + 1) + after.replace(/[\s,]*\(?\s*core\s*\)?/i, '') : line;
+    const pm = plain.match(PLAYER_LINE) ?? plain.match(PLAYER_LINE_NO_NUMBER);
     if (!pm) throw new Error(`Line ${i + 1} should look like "#22 Leo Shova: 1" or "#42 Ari: cutter". Got: ${line}`);
     file.players.push({
       name: pm[2].trim(),
       number: pm[1] || '',
       spots: parseSpots(pm[3]),
       ...(pm[4] ? { tier: Number(pm[4]) } : {}),
+      ...(core ? { core: true } : {}),
     });
   });
   return file;
@@ -104,7 +111,7 @@ export function parseTeamText(text: string): TeamFile {
 
 export function formatTeamText(file: TeamFile): string {
   const lines = file.players.map(
-    (p) => `${p.number ? `#${p.number} ` : ''}${p.name}: ${p.spots.join(', ')}${p.tier ? ` (tier ${p.tier})` : ''}`,
+    (p) => `${p.number ? `#${p.number} ` : ''}${p.name}: ${p.spots.join(', ')}${p.tier ? ` (tier ${p.tier})` : ''}${p.core ? ' (core)' : ''}`,
   );
   const lu = (label: string, m?: Record<string, string>) => {
     if (!m || !Object.keys(m).length) return;
@@ -138,6 +145,7 @@ export function importTeam(roster: Player[], file: TeamFile, makeId: () => strin
       primarySpot: spots[0],
       secondarySpots: spots.slice(1),
       tier: [1, 2, 3].includes(fp.tier as number) ? (fp.tier as Tier) : undefined,
+      core: fp.core ? true : undefined,
     };
     const existing = out.find((p) => key(p.name) === key(fp.name));
     if (existing) {
@@ -170,6 +178,7 @@ export function exportTeam(roster: Player[], closing: Lineup | null, opening: Li
       number: p.number,
       spots: [p.primarySpot, ...p.secondarySpots],
       ...(p.tier ? { tier: p.tier } : {}),
+      ...(p.core ? { core: true } : {}),
     })),
   };
   const names = (lu: Lineup | null) => {

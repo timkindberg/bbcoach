@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { alertCrossing } from '../domain/alerts';
 import {
   addFoul, addStat, adjustClock, applyShift, endHalf, ensurePlayer, halfElapsed, minuteStatus, moveSpot,
-  nextShiftIndex, playedMs, remainingGameMs, replan, setAttendance, setOut, setPlayedMinutes, shiftTarget, spotOf, streakMs,
+  nextShiftIndex, noChangeShiftDue, playedMs, remainingGameMs, replan, setAttendance, setOut, setPlayedMinutes, shiftTarget, spotOf, streakMs,
   subChanges, subIn, toggleClock, useTimeout, STAT_LABELS, type MinuteStatus, type StatKey,
 } from '../domain/game';
 import { fmtMin, lineupIds, lists, shiftLabel } from '../domain/planner';
@@ -50,6 +50,13 @@ export function Live() {
     return () => clearTimeout(t);
   }, [toast]);
 
+  // Quietly move past a planned shift that keeps the same five on, once its time comes, so the next real sub shows up.
+  const skipTo = game ? noChangeShiftDue(game, now) : null;
+  useEffect(() => {
+    if (skipTo === null) return;
+    set((s) => (s.game && noChangeShiftDue(s.game, Date.now()) === skipTo ? { ...s, game: applyShift(s.game, skipTo, Date.now()) } : s));
+  }, [skipTo, set]);
+
   if (!game || game.phase === 'pregame') {
     return (
       <div className="screen scroll">
@@ -82,8 +89,10 @@ export function Live() {
   const targetIds = target ? lineupIds(target) : [];
   const goingOut = new Set(preTip ? [] : courtIds.filter((id) => target && !targetIds.includes(id)));
   const comingIn = new Map(preTip ? [] : changes.filter((c) => c.in && !c.inFrom).map((c) => [c.in!, c.spot]));
+  // A planned shift that keeps the same five on (e.g. the closing five's second shift) isn't a sub.
+  const noChange = !!nextShift && nextShift.half === game.half && changes.length === 0 && !preTip;
   // Time until the next sub: negative when it's late. Next half's first shift is due at the break.
-  const dueInMs = nextShift
+  const dueInMs = nextShift && !noChange
     ? nextShift.half > game.half
       ? settings.halfMinutes * 60000 - elapsed
       : nextShift.half < game.half
@@ -306,7 +315,11 @@ export function Live() {
         <div className={`next-card ${dueState ?? ''}`}>
           <div className="next-head">
             <span className="next-title">
-              {nextShift.half > game.half ? 'At halftime' : `Next sub ${shiftLabel(nextShift).replace(/^H\d /, '')}`}
+              {nextShift.half > game.half
+                ? 'At halftime'
+                : noChange
+                  ? `No sub at ${shiftLabel(nextShift).replace(/^H\d /, '')}`
+                  : `Next sub ${shiftLabel(nextShift).replace(/^H\d /, '')}`}
             </span>
             <button className="btn small ghost icon" onClick={doReplan} aria-label="Re-plan the rest of the game" title="Re-plan">
               ↻

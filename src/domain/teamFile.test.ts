@@ -94,3 +94,19 @@ Close: 1 Leo, 2 Ari Fox, 3 Owen King
     expect(file.players[2].name).toBe('Theo');
   });
 });
+
+describe('core players in the team text', () => {
+  it('reads "(core)" or ", core" and writes it back', () => {
+    const f = parseTeamFile('#22 Leo: 1 (core)\n#42 Ari: cutter, core\n#45 Wayne: cutter\n#24 Owen K: cutter (tier 3) (core)');
+    expect(f.players.map((p) => [p.name, p.spots, !!p.core, p.tier])).toEqual([
+      ['Leo', [1], true, undefined],
+      ['Ari', [2, 3], true, undefined],
+      ['Wayne', [2, 3], false, undefined],
+      ['Owen K', [2, 3], true, 3],
+    ]);
+    const { roster } = importTeam([], f, (() => { let i = 0; return () => `id${i++}`; })());
+    expect(roster.map((p) => !!p.core)).toEqual([true, true, false, true]);
+    expect(formatTeamText(exportTeam(roster, null))).toContain('#22 Leo: 1 (core)');
+    expect(formatTeamText(exportTeam(roster, null))).toContain('#45 Wayne: 2, 3\n');
+  });
+});

@@ -3,7 +3,7 @@ import {
   applyShift, newGame, pregameInput, pregamePlan, presentPlayers, setAttendance, type Attendance,
 } from '../domain/game';
 import { cellPlayer, swapCells, type Cell } from '../domain/planEdit';
-import { fmtMin, lineupIds, shiftLabel, validatePlan } from '../domain/planner';
+import { fmtMin, lineupIds, shiftLabel, shiftsInHalf, validatePlan } from '../domain/planner';
 import { SPOTS, type PlanWarning, type Player, type Settings, type Shift, type Spot } from '../domain/types';
 import { useStore } from '../store';
 import { LineupPicker } from './LineupPicker';
@@ -148,6 +148,7 @@ export function PlanScreen() {
       {!live && (
         <RotationKnobs
           settings={settings}
+          hasClosing={!!state.closing && Object.values(state.closing).some(Boolean)}
           onChange={(patch) => {
             set((s) => ({ ...s, settings: { ...s.settings, ...patch } }));
             if (game.plan) act((g) => ({ ...g, needsReplan: 'Rotation settings changed' }));
@@ -430,57 +431,78 @@ function clock(min: number): string {
   return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
 }
 
-/** Quick rotation settings right above Generate: shift length, longest bench stint, longest court stint. */
-function RotationKnobs(props: { settings: Settings; onChange: (patch: Partial<Settings>) => void }) {
+const HALF_NAME = ['1st half', '2nd half', '3rd quarter', '4th quarter'];
+
+/** One row of segmented chips. */
+function Knob<T extends number>(props: { label: string; value: T; options: { v: T; label: string }[]; onPick: (v: T) => void }) {
+  return (
+    <div className="knob">
+      <span className="knob-label">{props.label}</span>
+      <div className="seg small">
+        {props.options.map((o) => (
+          <button key={o.v} className={props.value === o.v ? 'on' : ''} onClick={() => props.onPick(o.v)}>
+            {o.label}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** Quick rotation settings right above Generate: shift length per half, closing stretch, core kids, stint limits. */
+function RotationKnobs(props: { settings: Settings; hasClosing: boolean; onChange: (patch: Partial<Settings>) => void }) {
   const { settings, onChange } = props;
-  const per = settings.shiftsPerHalf;
-  const shift = settings.halfMinutes / per;
-  const lengths = [...new Set([3, 4, 5, 6, per])].sort((a, b) => a - b);
-  const sits = [1, 2, 3];
-  const plays = [1, 2, 3, 0];
+  const halves = Array.from({ length: settings.halves }, (_, h) => h);
+  const counts = halves.map((h) => shiftsInHalf(settings, h));
+  const setCount = (h: number, n: number) => onChange({ shiftsByHalf: halves.map((x) => (x === h ? n : counts[x])) });
+  const shiftWord = (n: number) => (n === 1 ? '1 shift' : `${n} shifts`);
+  const uniform = counts.every((c) => c === counts[0]);
+  const shiftMin = settings.halfMinutes / counts[0];
+  // With one shift length everywhere, show stints in minutes; with mixed lengths, in shifts.
+  const stint = (n: number) => (uniform ? clock(shiftMin * n) : shiftWord(n));
   return (
     <section className="knobs">
       <h2>Rotation</h2>
-      <div className="knob">
-        <span className="knob-label">Shift length</span>
-        <div className="seg small">
-          {lengths.map((n) => (
-            <button key={n} className={per === n ? 'on' : ''} onClick={() => onChange({ shiftsPerHalf: n })}>
-              {clock(settings.halfMinutes / n)}
-            </button>
-          ))}
-        </div>
-      </div>
-      <div className="knob">
-        <span className="knob-label">Longest on the bench</span>
-        <div className="seg small">
-          {sits.map((n) => (
-            <button
-              key={n}
-              className={settings.maxConsecutiveSits === n ? 'on' : ''}
-              onClick={() => onChange({ maxConsecutiveSits: n })}
-            >
-              {clock(shift * n)}
-            </button>
-          ))}
-        </div>
-      </div>
-      <div className="knob">
-        <span className="knob-label">Longest on court</span>
-        <div className="seg small">
-          {plays.map((n) => (
-            <button
-              key={n}
-              className={settings.maxConsecutivePlays === n ? 'on' : ''}
-              onClick={() => onChange({ maxConsecutivePlays: n })}
-            >
-              {n ? clock(shift * n) : 'No limit'}
-            </button>
-          ))}
-        </div>
-      </div>
+      {halves.map((h) => (
+        <Knob
+          key={h}
+          label={`${HALF_NAME[h] ?? `Period ${h + 1}`} shift length`}
+          value={counts[h]}
+          options={[...new Set([2, 3, 4, 5, counts[h]])].sort((a, b) => a - b).map((n) => ({ v: n, label: clock(settings.halfMinutes / n) }))}
+          onPick={(n) => setCount(h, n)}
+        />
+      ))}
+      <Knob
+        label={`Closing five plays the last${props.hasClosing ? '' : ' (set a closing five above)'}`}
+        value={settings.closingMinutes ?? 0}
+        options={[
+          { v: 0, label: 'Last shift' },
+          { v: 5, label: '5:00' },
+          { v: 10, label: '10:00' },
+        ]}
+        onPick={(v) => onChange({ closingMinutes: v })}
+      />
+      <Knob
+        label="Core kids on court, at least (tap ★ on the Team tab)"
+        value={settings.minCore ?? 0}
+        options={[0, 1, 2, 3].map((n) => ({ v: n, label: n ? String(n) : 'Off' }))}
+        onPick={(v) => onChange({ minCore: v })}
+      />
+      <Knob
+        label="Longest on the bench"
+        value={settings.maxConsecutiveSits}
+        options={[1, 2, 3].map((n) => ({ v: n, label: stint(n) }))}
+        onPick={(v) => onChange({ maxConsecutiveSits: v })}
+      />
+      <Knob
+        label="Longest on court"
+        value={settings.maxConsecutivePlays}
+        options={[1, 2, 3, 0].map((n) => ({ v: n, label: n ? stint(n) : 'No limit' }))}
+        onPick={(v) => onChange({ maxConsecutivePlays: v })}
+      />
       <p className="hint">
-        {per} shifts a half. Shorter shifts mean shorter sits and fresher legs, with more stoppages to sub.
+        {counts.map((c, h) => `${c} shift${c === 1 ? '' : 's'} in the ${HALF_NAME[h] ?? `period ${h + 1}`}`).join(', ')}. Longer
+        shifts mean fewer subs; shorter ones mean shorter sits and fresher legs.
       </p>
     </section>
   );

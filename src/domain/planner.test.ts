@@ -497,3 +497,45 @@ describe('short bench stints', () => {
     expect(team.filter((pl) => maxConsecutiveSits(res.plan, pl.id) > 1).length).toBeLessThanOrEqual(5);
   });
 });
+
+describe("Greg's game shape", () => {
+  const team = [
+    { ...p('leo', 1), core: true }, { ...p('dan', 1), core: true },
+    p('mil', 2, [3, 4]), { ...p('ari', 2, [3]), core: true }, { ...p('owe', 2, [3]), core: true }, p('way', 2, [3]),
+    { ...p('rom', 4, [5, 2, 3]), core: true }, { ...p('the', 4, [5]), core: true }, p('shr', 4, [5]), p('jud', 4, [5]),
+  ];
+  const closing = { 1: 'leo', 2: 'ari', 3: 'owe', 4: 'the', 5: 'rom' };
+  const settings = { ...S, shiftsByHalf: [2, 4], closingMinutes: 10, minCore: 2, maxConsecutiveSits: 2, maxConsecutivePlays: 3 };
+  const res = planGame({ players: team, settings, closing });
+
+  it('uses each half its own shift length', () => {
+    expect(makeShiftSlots(settings).map((s) => [s.half, s.startMin, s.durationMin])).toEqual([
+      [0, 0, 10], [0, 10, 10], [1, 0, 5], [1, 5, 5], [1, 10, 5], [1, 15, 5],
+    ]);
+  });
+
+  it('plays the closing five for the last 10 minutes', () => {
+    for (const s of [4, 5]) expect(onCourt(res.plan, s).sort()).toEqual(['ari', 'leo', 'owe', 'rom', 'the']);
+    expect(res.warnings.filter((w) => w.code === 'closing')).toEqual([]);
+  });
+
+  it('keeps at least 2 core players on court every shift, and never both 1s together', () => {
+    res.plan.shifts.forEach((_, s) => {
+      const on = onCourt(res.plan, s);
+      expect(on.filter((id) => team.find((x) => x.id === id)!.core).length, `shift ${s}`).toBeGreaterThanOrEqual(2);
+      expect(on.includes('leo') && on.includes('dan'), `shift ${s}`).toBe(false);
+    });
+    expect(res.warnings.filter((w) => w.code === 'few-core')).toEqual([]);
+  });
+
+  it('still gets everyone the 10-minute minimum', () => {
+    for (const pl of team) expect(res.minutes[pl.id], pl.id).toBeGreaterThanOrEqual(10);
+  });
+
+  it('warns when a hand-edited shift drops below the core minimum', () => {
+    const plan = { shifts: res.plan.shifts.map((s) => ({ ...s, lineup: { ...s.lineup } })) };
+    plan.shifts[0].lineup = { 1: 'dan', 2: 'mil', 3: 'way', 4: 'shr', 5: 'jud' };
+    const { warnings } = validatePlan({ players: team, settings, closing }, plan);
+    expect(warnings.some((w) => w.code === 'few-core' && w.shift === 0)).toBe(true);
+  });
+});
