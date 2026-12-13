@@ -71,7 +71,7 @@ export function Team({
       {roster.length > 0 && (
         <p className="hint role-help">
           Tap <b>1</b>, <b>Cut</b> or <b>Scr</b> to set each kid's roles (filled = main role). Cutters play spots 2/3, screeners 4/5,
-          and plans keep kids in their roles.
+          and plans keep kids in their roles. Tap <b>★</b> for core players.
           <span className="role-counts">
             {ROLES.map((r) => `${ROLE_LABEL[r]}: ${roster.filter((p) => hasRole(p, r)).length}`).join(' · ')}
           </span>
@@ -98,6 +98,14 @@ export function Team({
                     {ROLE_SHORT[r]}
                   </button>
                 ))}
+                <button
+                  className={`role-chip core-chip ${p.core ? 'on' : ''}`}
+                  aria-pressed={!!p.core}
+                  title="Core player: plans keep a minimum number of core kids on court"
+                  onClick={() => save({ ...p, core: p.core ? undefined : true })}
+                >
+                  ★
+                </button>
               </div>
             </li>
           );
@@ -175,6 +183,7 @@ function PlayerEditor(props: {
             primarySpot: primary,
             secondarySpots: secondary.filter((s) => s !== primary),
             tier,
+            core: props.player?.core,
           });
         }}
       >
@@ -283,7 +292,16 @@ function SettingsSheet(props: { settings: Settings; onChange: (s: Settings) => v
       <div className="form">
         {SETTING_FIELDS.map((f) => {
           const v = s[f.key] as number;
-          const setV = (n: number) => props.onChange({ ...s, [f.key]: Math.min(f.max, Math.max(f.min, n)) });
+          const setV = (n: number) =>
+            props.onChange({
+              ...s,
+              [f.key]: Math.min(f.max, Math.max(f.min, n)),
+              // One shift count for every half replaces any per-half counts from the Plan screen.
+              ...(f.key === 'shiftsPerHalf' || f.key === 'halves' ? { shiftsByHalf: undefined } : {}),
+              // The shift-count stint limits replace the Plan screen's minute limits.
+              ...(f.key === 'maxConsecutiveSits' ? { maxSitMinutes: undefined } : {}),
+              ...(f.key === 'maxConsecutivePlays' ? { maxPlayMinutes: undefined } : {}),
+            });
           return (
             <div className="stepper-row" key={f.key}>
               <span>{f.label}</span>

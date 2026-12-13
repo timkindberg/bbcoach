@@ -3,9 +3,10 @@ import {
   applyShift, newGame, pregameInput, pregamePlan, presentPlayers, setAttendance, type Attendance,
 } from '../domain/game';
 import { cellPlayer, swapCells, type Cell } from '../domain/planEdit';
-import { fmtMin, lineupIds, shiftLabel, validatePlan } from '../domain/planner';
+import { fmtMin, lineupIds, shiftLabel, shiftsInHalf, validatePlan } from '../domain/planner';
 import { SPOTS, type PlanWarning, type Player, type Settings, type Shift, type Spot } from '../domain/types';
-import { useStore } from '../store';
+import { uid, useStore } from '../store';
+import { applySavedPlan, savePlan, type SavedPlan } from '../domain/savedPlans';
 import { LineupPicker } from './LineupPicker';
 import { shortNames } from '../domain/names';
 import { LineupTable, SubSheet, Timeline } from './PlanViews';
@@ -47,12 +48,20 @@ export function PlanScreen() {
         {roster.length < 5 ? (
           <p className="empty">Add at least 5 players on the Team tab first.</p>
         ) : (
-          <button
-            className="btn big"
-            onClick={() => set((s) => ({ ...s, game: newGame(s.roster, s.settings), undo: [] }))}
-          >
-            Start a new game
-          </button>
+          <>
+            <button
+              className="btn big"
+              onClick={() => set((s) => ({ ...s, game: newGame(s.roster, s.settings), undo: [] }))}
+            >
+              Start a new game
+            </button>
+            <SavedPlans
+              saved={state.savedPlans ?? []}
+              canSave={false}
+              onUse={(sp) => set((s) => withSavedPlan(s, sp, newGame(s.roster, s.settings)))}
+              onDelete={(id) => set((s) => ({ ...s, savedPlans: (s.savedPlans ?? []).filter((x) => x.id !== id) }))}
+            />
+          </>
         )}
       </div>
     );
@@ -146,8 +155,25 @@ export function PlanScreen() {
       )}
 
       {!live && (
+        <SavedPlans
+          saved={state.savedPlans ?? []}
+          canSave={!!game.plan}
+          onSave={(name) =>
+            set((s) =>
+              s.game
+                ? { ...s, savedPlans: savePlan(s.savedPlans ?? [], name, s.game, s.settings, s.opening, s.closing, uid()) }
+                : s,
+            )
+          }
+          onUse={(sp) => set((s) => (s.game ? withSavedPlan(s, sp, s.game) : s))}
+          onDelete={(id) => set((s) => ({ ...s, savedPlans: (s.savedPlans ?? []).filter((x) => x.id !== id) }))}
+        />
+      )}
+
+      {!live && (
         <RotationKnobs
           settings={settings}
+          hasClosing={!!state.closing && Object.values(state.closing).some(Boolean)}
           onChange={(patch) => {
             set((s) => ({ ...s, settings: { ...s.settings, ...patch } }));
             if (game.plan) act((g) => ({ ...g, needsReplan: 'Rotation settings changed' }));
@@ -183,6 +209,7 @@ export function PlanScreen() {
               minMinutes: settings.minMinutes,
               current: live ? game.appliedShift : -1,
               played: (i: number) => locked(i) && i !== game.appliedShift,
+              maxPlayMin: settings.maxPlayMinutes,
             };
             return (
               <>
@@ -430,58 +457,163 @@ function clock(min: number): string {
   return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
 }
 
-/** Quick rotation settings right above Generate: shift length, longest bench stint, longest court stint. */
-function RotationKnobs(props: { settings: Settings; onChange: (patch: Partial<Settings>) => void }) {
+const HALF_NAME = ['1st half', '2nd half', '3rd quarter', '4th quarter'];
+
+/** One row of segmented chips. */
+function Knob<T extends number>(props: { label: string; value: T; options: { v: T; label: string }[]; onPick: (v: T) => void }) {
+  return (
+    <div className="knob">
+      <span className="knob-label">{props.label}</span>
+      <div className="seg small">
+        {props.options.map((o) => (
+          <button key={o.v} className={props.value === o.v ? 'on' : ''} onClick={() => props.onPick(o.v)}>
+            {o.label}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** Quick rotation settings right above Generate: shift length per half, closing stretch, core kids, stint limits. */
+function RotationKnobs(props: { settings: Settings; hasClosing: boolean; onChange: (patch: Partial<Settings>) => void }) {
   const { settings, onChange } = props;
-  const per = settings.shiftsPerHalf;
-  const shift = settings.halfMinutes / per;
-  const lengths = [...new Set([3, 4, 5, 6, per])].sort((a, b) => a - b);
-  const sits = [1, 2, 3];
-  const plays = [1, 2, 3, 0];
+  const halves = Array.from({ length: settings.halves }, (_, h) => h);
+  const counts = halves.map((h) => shiftsInHalf(settings, h));
+  const setCount = (h: number, n: number) => onChange({ shiftsByHalf: halves.map((x) => (x === h ? n : counts[x])) });
   return (
     <section className="knobs">
       <h2>Rotation</h2>
-      <div className="knob">
-        <span className="knob-label">Shift length</span>
-        <div className="seg small">
-          {lengths.map((n) => (
-            <button key={n} className={per === n ? 'on' : ''} onClick={() => onChange({ shiftsPerHalf: n })}>
-              {clock(settings.halfMinutes / n)}
-            </button>
-          ))}
-        </div>
-      </div>
-      <div className="knob">
-        <span className="knob-label">Longest on the bench</span>
-        <div className="seg small">
-          {sits.map((n) => (
-            <button
-              key={n}
-              className={settings.maxConsecutiveSits === n ? 'on' : ''}
-              onClick={() => onChange({ maxConsecutiveSits: n })}
-            >
-              {clock(shift * n)}
-            </button>
-          ))}
-        </div>
-      </div>
-      <div className="knob">
-        <span className="knob-label">Longest on court</span>
-        <div className="seg small">
-          {plays.map((n) => (
-            <button
-              key={n}
-              className={settings.maxConsecutivePlays === n ? 'on' : ''}
-              onClick={() => onChange({ maxConsecutivePlays: n })}
-            >
-              {n ? clock(shift * n) : 'No limit'}
-            </button>
-          ))}
-        </div>
-      </div>
+      {halves.map((h) => (
+        <Knob
+          key={h}
+          label={`${HALF_NAME[h] ?? `Period ${h + 1}`} shift length`}
+          value={counts[h]}
+          options={[...new Set([2, 3, 4, 5, counts[h]])].sort((a, b) => a - b).map((n) => ({ v: n, label: clock(settings.halfMinutes / n) }))}
+          onPick={(n) => setCount(h, n)}
+        />
+      ))}
+      <Knob
+        label={`Closing five plays the last${props.hasClosing ? '' : ' (set a closing five above)'}`}
+        value={settings.closingMinutes ?? 0}
+        options={[
+          { v: 0, label: 'Last shift' },
+          { v: 5, label: '5:00' },
+          { v: 10, label: '10:00' },
+        ]}
+        onPick={(v) => onChange({ closingMinutes: v })}
+      />
+      <Knob
+        label="Core kids on court, at least (tap ★ on the Team tab)"
+        value={settings.minCore ?? 0}
+        options={[0, 1, 2, 3].map((n) => ({ v: n, label: n ? String(n) : 'Off' }))}
+        onPick={(v) => onChange({ minCore: v })}
+      />
+      <Knob
+        label="Longest on the bench"
+        value={settings.maxSitMinutes ?? -1}
+        options={[5, 8, 10, 15].map((n) => ({ v: n, label: clock(n) }))}
+        onPick={(v) => onChange({ maxSitMinutes: v })}
+      />
+      <Knob
+        label="Longest on court (halftime doesn't reset it)"
+        value={settings.maxPlayMinutes ?? -1}
+        options={[5, 8, 10, 15, 0].map((n) => ({ v: n, label: n ? clock(n) : 'No limit' }))}
+        onPick={(v) => onChange({ maxPlayMinutes: v })}
+      />
       <p className="hint">
-        {per} shifts a half. Shorter shifts mean shorter sits and fresher legs, with more stoppages to sub.
+        {counts.map((c, h) => `${c} shift${c === 1 ? '' : 's'} in the ${HALF_NAME[h] ?? `period ${h + 1}`}`).join(', ')}. Longer
+        shifts mean fewer subs; shorter ones mean shorter sits and fresher legs.
       </p>
     </section>
+  );
+}
+
+/** Rotation settings a saved plan brings back (league rules like halves and minutes stay as they are). */
+const ROTATION_KEYS = [
+  'shiftsPerHalf', 'shiftsByHalf', 'closingMinutes', 'minCore', 'maxSitMinutes', 'maxPlayMinutes',
+  'maxConsecutiveSits', 'maxConsecutivePlays',
+] as const;
+
+function withSavedPlan<S extends { roster: Player[]; settings: Settings; opening: unknown; closing: unknown; game: unknown; undo: unknown }>(
+  s: S,
+  sp: SavedPlan,
+  game: Parameters<typeof applySavedPlan>[0],
+): S {
+  const settings = { ...s.settings };
+  for (const k of ROTATION_KEYS) (settings as Record<string, unknown>)[k] = sp.settings[k];
+  return {
+    ...s,
+    settings,
+    opening: sp.opening,
+    closing: sp.closing,
+    game: applySavedPlan(game, sp, s.roster.map((p) => p.id)),
+    undo: [],
+  };
+}
+
+function SavedPlans(props: {
+  saved: SavedPlan[];
+  canSave: boolean;
+  onSave?: (name: string) => void;
+  onUse: (sp: SavedPlan) => void;
+  onDelete: (id: string) => void;
+}) {
+  const [name, setName] = useState('');
+  const [confirm, setConfirm] = useState<string | null>(null);
+  const [flash, setFlash] = useState<string | null>(null);
+  if (!props.onSave && !props.saved.length) return null;
+  const when = (t: number) => new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  return (
+    <details className="lineups saved-plans" open={!props.onSave && props.saved.length > 0}>
+      <summary>
+        Saved plans
+        <span className="muted" style={{ marginLeft: 8 }}>{props.saved.length ? props.saved.length : 'none yet'}</span>
+      </summary>
+      {props.onSave && (
+        <div className="save-row">
+          <input
+            placeholder={props.canSave ? 'Name this plan, e.g. Full squad' : 'Generate a plan first'}
+            value={name}
+            disabled={!props.canSave}
+            onChange={(e) => setName(e.target.value)}
+          />
+          <button
+            className="btn small"
+            disabled={!props.canSave}
+            onClick={() => {
+              props.onSave!(name);
+              setFlash(`Saved "${name.trim() || 'Plan'}"`);
+              setName('');
+            }}
+          >
+            Save
+          </button>
+        </div>
+      )}
+      {flash && <p className="hint">{flash}. Saving with the same name replaces it.</p>}
+      {props.saved.length > 0 && (
+        <ul className="saved-list">
+          {props.saved.map((sp) => (
+            <li key={sp.id}>
+              <span className="saved-name">
+                {sp.name}
+                <span className="muted"> · {when(sp.savedAt)}</span>
+              </span>
+              <button className="btn small" onClick={() => { props.onUse(sp); setFlash(`Using "${sp.name}"`); }}>
+                Use
+              </button>
+              <button
+                className={`btn small ${confirm === sp.id ? 'danger' : 'ghost'}`}
+                onClick={() => (confirm === sp.id ? (props.onDelete(sp.id), setConfirm(null)) : setConfirm(sp.id))}
+              >
+                {confirm === sp.id ? 'Sure?' : 'Delete'}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <p className="hint">Saved on this phone. Using one brings back its plan, who's here, start/close fives and rotation settings.</p>
+    </details>
   );
 }

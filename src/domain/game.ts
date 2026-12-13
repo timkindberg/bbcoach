@@ -1,4 +1,4 @@
-import { lineupIds, makeShiftSlots, planGame, type ShiftSlot } from './planner.js';
+import { lineupIds, makeShiftSlots, planGame, shiftsInHalf, type ShiftSlot } from './planner.js';
 import { SPOTS, type Lineup, type Plan, type Player, type Settings, type Spot } from './types.js';
 
 export type Attendance = 'present' | 'late' | 'absent';
@@ -299,6 +299,16 @@ export function nextShiftIndex(g: Game): number | null {
   return g.plan && i < g.plan.shifts.length ? i : null;
 }
 
+/** The next shift's index if it keeps the same five on, is in this half, and its start time has passed. */
+export function noChangeShiftDue(g: Game, now: number): number | null {
+  const i = nextShiftIndex(g);
+  if (i === null || g.phase !== 'live' || g.manual) return null;
+  const shift = g.plan!.shifts[i];
+  if (shift.half !== g.half || shift.startMin <= 0) return null;
+  if (subChanges(g, i).length) return null;
+  return halfElapsed(g, now) >= shift.startMin * 60000 ? i : null;
+}
+
 // ---------- fouls, stats, timeouts ----------
 
 export function addFoul(g: Game, id: string, settings: Settings): Game {
@@ -398,7 +408,7 @@ export function presentPlayers(roster: Player[], g: Game): Player[] {
 export function pregameInput(roster: Player[], g: Game, settings: Settings, closing?: Lineup | null, opening?: Lineup | null) {
   const players = presentPlayers(roster, g);
   const availability = Object.fromEntries(
-    players.filter((p) => g.attendance[p.id] === 'late').map((p) => [p.id, { from: settings.shiftsPerHalf }]),
+    players.filter((p) => g.attendance[p.id] === 'late').map((p) => [p.id, { from: shiftsInHalf(settings, 0) }]),
   );
   return { players, settings, availability, closing, opening };
 }

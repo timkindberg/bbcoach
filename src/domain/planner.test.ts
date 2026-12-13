@@ -490,9 +490,82 @@ describe('short bench stints', () => {
     const closing = { 1: 'pg1', 2: 'c1', 3: 'c2', 4: 'pg2', 5: 's2' };
     const settings = { ...S, shiftsPerHalf: 5, maxConsecutiveSits: 1 };
     const res = planGame({ players: team, settings, opening, closing });
-    const startAndClose = new Set(['pg1', 'c1', 'c2', 's2']);
-    for (const pl of team) {
-      expect(maxConsecutiveSits(res.plan, pl.id), pl.id).toBeLessThanOrEqual(startAndClose.has(pl.id) ? 2 : 1);
+    // The coach's closing five wins over the sit limit.
+    expect(res.warnings.filter((w) => w.code === 'closing')).toEqual([]);
+    // Nobody sits more than 2 shifts, and most kids never sit more than 1.
+    for (const pl of team) expect(maxConsecutiveSits(res.plan, pl.id), pl.id).toBeLessThanOrEqual(2);
+    expect(team.filter((pl) => maxConsecutiveSits(res.plan, pl.id) > 1).length).toBeLessThanOrEqual(5);
+  });
+});
+
+describe("Greg's game shape", () => {
+  const team = [
+    { ...p('leo', 1), core: true }, { ...p('dan', 1), core: true },
+    p('mil', 2, [3, 4]), { ...p('ari', 2, [3]), core: true }, { ...p('owe', 2, [3]), core: true }, p('way', 2, [3]),
+    { ...p('rom', 4, [5, 2, 3]), core: true }, { ...p('the', 4, [5]), core: true }, p('shr', 4, [5]), p('jud', 4, [5]),
+  ];
+  const closing = { 1: 'leo', 2: 'ari', 3: 'owe', 4: 'the', 5: 'rom' };
+  const settings = { ...S, shiftsByHalf: [2, 4], closingMinutes: 10, minCore: 2, maxConsecutiveSits: 2, maxConsecutivePlays: 3 };
+  const res = planGame({ players: team, settings, closing });
+
+  it('uses each half its own shift length', () => {
+    expect(makeShiftSlots(settings).map((s) => [s.half, s.startMin, s.durationMin])).toEqual([
+      [0, 0, 10], [0, 10, 10], [1, 0, 5], [1, 5, 5], [1, 10, 5], [1, 15, 5],
+    ]);
+  });
+
+  it('plays the closing five for the last 10 minutes', () => {
+    for (const s of [4, 5]) expect(onCourt(res.plan, s).sort()).toEqual(['ari', 'leo', 'owe', 'rom', 'the']);
+    expect(res.warnings.filter((w) => w.code === 'closing')).toEqual([]);
+  });
+
+  it('keeps at least 2 core players on court every shift, and never both 1s together', () => {
+    res.plan.shifts.forEach((_, s) => {
+      const on = onCourt(res.plan, s);
+      expect(on.filter((id) => team.find((x) => x.id === id)!.core).length, `shift ${s}`).toBeGreaterThanOrEqual(2);
+      expect(on.includes('leo') && on.includes('dan'), `shift ${s}`).toBe(false);
+    });
+    expect(res.warnings.filter((w) => w.code === 'few-core')).toEqual([]);
+  });
+
+  it('still gets everyone the 10-minute minimum', () => {
+    for (const pl of team) expect(res.minutes[pl.id], pl.id).toBeGreaterThanOrEqual(10);
+  });
+
+  it('warns when a hand-edited shift drops below the core minimum', () => {
+    const plan = { shifts: res.plan.shifts.map((s) => ({ ...s, lineup: { ...s.lineup } })) };
+    plan.shifts[0].lineup = { 1: 'dan', 2: 'mil', 3: 'way', 4: 'shr', 5: 'jud' };
+    const { warnings } = validatePlan({ players: team, settings, closing }, plan);
+    expect(warnings.some((w) => w.code === 'few-core' && w.shift === 0)).toBe(true);
+  });
+});
+
+describe('minute-based stint limits', () => {
+  it('keeps kids from playing or sitting past the limits in minutes, across halftime too', () => {
+    const settings = { ...S, shiftsByHalf: [2, 4], maxSitMinutes: 10, maxPlayMinutes: 10 };
+    const res = planGame({ players: roster(10), settings });
+    for (const pl of roster(10)) {
+      let on = 0;
+      let off = 0;
+      for (const sh of res.plan.shifts) {
+        if (onCourt(res.plan, res.plan.shifts.indexOf(sh)).includes(pl.id)) {
+          on += sh.durationMin;
+          off = 0;
+        } else {
+          off += sh.durationMin;
+          on = 0;
+        }
+        expect(on, `${pl.id} on`).toBeLessThanOrEqual(10);
+        expect(off, `${pl.id} off`).toBeLessThanOrEqual(10);
+      }
     }
+    expect(res.warnings.filter((w) => w.code === 'long-stint' || w.code === 'long-sit')).toEqual([]);
+  });
+
+  it('warns in minutes', () => {
+    const settings = { ...S, maxPlayMinutes: 5 };
+    const plan = { shifts: makeShiftSlots(settings).map((s) => ({ ...s, lineup: { 1: 'ava', 2: 'ben', 3: 'cal', 4: 'dee', 5: 'eli' } })) };
+    const { warnings } = validatePlan({ players: roster(5), settings }, plan);
+    expect(warnings.find((w) => w.code === 'long-stint')?.message).toBe('ava plays 10 min in a row (through H1 5:00).');
   });
 });

@@ -1,3 +1,4 @@
+import type { SavedPlan } from './domain/savedPlans';
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { Game } from './domain/game';
 import { emptyDoc, livePast, rosterOf, stampChanges, type PastGame, type SharedDoc } from './domain/shared';
@@ -29,6 +30,8 @@ export interface AppState {
   /** Timestamped copy of the shared team data, used to merge with other phones. */
   shared: SharedDoc;
   team: TeamSync;
+  /** Named plans made ahead of games (this phone only). */
+  savedPlans?: SavedPlan[];
 }
 
 const KEY = 'bbcoach:v1';

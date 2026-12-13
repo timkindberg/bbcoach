@@ -54,18 +54,44 @@ const W_TIER = 4; // per squared tier point away from the average shift
 // Long bench stints: kids get bored and cold. Just under role so the set stays intact, well above even minutes.
 const W_SIT = 2_500; // per shift beyond the consecutive-sit limit
 const W_STINT = 20; // per shift beyond the consecutive-play limit
+// Minute-based limits (the Plan screen's knobs): per minute past the limit. Tired 4th graders matter as much as
+// bored ones, so both sit just under roles and well above even minutes.
+const W_SIT_MIN = 500;
+const W_STINT_MIN = 600;
+const EPS = 1e-6;
 // Opening/closing lineups sit just under the minimum-minutes and spot-1 rules, above spot fit and evenness.
-const W_CLOSE = 5_000; // per opening/closing-lineup player missing from that shift
+// "Always at least N core kids on the floor" is the coach's rule: above the start/close fives and roles.
+const W_CORE = 20_000; // per core player short in a shift
+const W_CLOSE = 12_000; // per opening/closing-lineup player missing from that shift (beats a couple of long-sit penalties)
 
 export function lists(player: Player, spot: Spot): boolean {
   return player.primarySpot === spot || player.secondarySpots.includes(spot);
 }
 
+/** Number of shifts in half `h` (per-half setting if present, else shiftsPerHalf). */
+export function shiftsInHalf(settings: Settings, h: number): number {
+  const n = settings.shiftsByHalf?.[h];
+  return n && n > 0 ? n : settings.shiftsPerHalf;
+}
+
+/** Shift indexes the closing five should cover: those starting in the last `closingMinutes` of the final half, at least the last one. */
+export function closingShifts(slots: Pick<ShiftSlot, 'half' | 'startMin'>[], settings: Settings): number[] {
+  if (!slots.length) return [];
+  const last = slots.length - 1;
+  const mins = settings.closingMinutes ?? 0;
+  const finalHalf = settings.halves - 1;
+  const out = slots
+    .map((_, i) => i)
+    .filter((i) => mins > 0 && slots[i].half === finalHalf && slots[i].startMin >= settings.halfMinutes - mins - 1e-6);
+  return out.includes(last) ? out : [...out, last];
+}
+
 export function makeShiftSlots(settings: Settings): ShiftSlot[] {
   const slots: ShiftSlot[] = [];
-  const dur = settings.halfMinutes / settings.shiftsPerHalf;
   for (let h = 0; h < settings.halves; h++) {
-    for (let i = 0; i < settings.shiftsPerHalf; i++) {
+    const n = shiftsInHalf(settings, h);
+    const dur = settings.halfMinutes / n;
+    for (let i = 0; i < n; i++) {
       slots.push({ half: h, startMin: round3(i * dur), durationMin: round3(dur) });
     }
   }
@@ -155,7 +181,12 @@ export function planGame(input: PlanInput): PlanResult {
     if (want.length) preferred.set(s, { lineup, want });
   };
   prefer(0, input.opening);
-  prefer(S - 1, input.closing);
+  for (const s of closingShifts(slots, settings)) prefer(s, input.closing);
+  // Core players: how many each free shift should have (never more than are available).
+  const isCore = players.map((p) => !!p.core);
+  const coreNeed = slots.map((_, s) =>
+    lockedSets[s] ? 0 : Math.min(settings.minCore ?? 0, players.filter((_, p) => isCore[p] && avail[s][p]).length, size[s]),
+  );
 
   // The most a player could possibly play, so we never chase an impossible minimum.
   const reachable = players.map((_, p) => {
@@ -181,6 +212,10 @@ export function planGame(input: PlanInput): PlanResult {
     return hit;
   };
 
+  const minuteLimits = settings.maxSitMinutes !== undefined || settings.maxPlayMinutes !== undefined;
+  const sitCap = settings.maxSitMinutes ?? Infinity;
+  const playCap = settings.maxPlayMinutes ?? 0;
+
   const cost = (sets: number[][]): number => {
     let c = 0;
     const mins = base.slice();
@@ -197,6 +232,12 @@ export function planGame(input: PlanInput): PlanResult {
       }
     }
     for (const [s, pref] of preferred) for (const p of pref.want) if (!sets[s].includes(p)) c += W_CLOSE;
+    for (let s = 0; s < S; s++) {
+      if (!coreNeed[s]) continue;
+      let k = 0;
+      for (const p of sets[s]) if (isCore[p]) k++;
+      if (k < coreNeed[s]) c += W_CORE * (coreNeed[s] - k);
+    }
     let sum = 0;
     let cnt = 0;
     for (let p = 0; p < n; p++) {
@@ -210,6 +251,27 @@ export function planGame(input: PlanInput): PlanResult {
     for (let p = 0; p < n; p++) if (active[p]) c += W_EVEN * (mins[p] - mean) ** 2;
     // Consecutive sits within each player's availability window.
     for (let p = 0; p < n; p++) {
+      if (minuteLimits) {
+        let sat = (input.initialSits?.[players[p].id] ?? 0) * (slots[0]?.durationMin ?? 0);
+        let on = 0;
+        for (let s = 0; s < S; s++) {
+          const d = slots[s].durationMin;
+          if (sets[s].includes(p)) {
+            sat = 0;
+            on += d;
+            if (playCap > 0 && on > playCap + EPS) c += W_STINT_MIN * Math.min(d, on - playCap);
+          } else {
+            on = 0;
+            if (!avail[s][p]) {
+              sat = 0;
+              continue;
+            }
+            sat += d;
+            if (sat > sitCap + EPS) c += W_SIT_MIN * Math.min(d, sat - sitCap);
+          }
+        }
+        continue;
+      }
       let run = input.initialSits?.[players[p].id] ?? 0;
       for (let s = 0; s < S; s++) {
         if (!avail[s][p]) {
@@ -451,7 +513,25 @@ export function validatePlan(input: PlanInput, plan: Plan): { warnings: PlanWarn
     }
   };
   checkPreferred(0, input.opening, 'starting lineup');
-  checkPreferred(plan.shifts.length - 1, input.closing, 'closing lineup');
+  for (const i of closingShifts(plan.shifts, settings)) checkPreferred(i, input.closing, 'closing lineup');
+
+  const minCore = settings.minCore ?? 0;
+  if (minCore > 0) {
+    plan.shifts.forEach((shift, s) => {
+      if (input.shifts?.[s]?.locked) return;
+      const ids = lineupIds(shift.lineup);
+      const have = ids.filter((id) => byId.get(id)?.core).length;
+      const could = Math.min(minCore, players.filter((p) => p.core && isAvailable(input, p.id, s)).length, ids.length);
+      if (have < could) {
+        warnings.push({
+          code: 'few-core',
+          level: 'high',
+          shift: s,
+          message: `${shiftLabel(shift)}: only ${have} core player${have === 1 ? '' : 's'} on court (want ${minCore}).`,
+        });
+      }
+    });
+  }
 
   for (const p of players) {
     if (reachable[p.id] < settings.minMinutes) {
@@ -468,6 +548,49 @@ export function validatePlan(input: PlanInput, plan: Plan): { warnings: PlanWarn
         playerId: p.id,
         message: `${p.name} is planned for ${fmtMin(minutes[p.id])} min, under the ${settings.minMinutes}-minute minimum.`,
       });
+    }
+
+    if (settings.maxSitMinutes !== undefined || settings.maxPlayMinutes !== undefined) {
+      const sitCap = settings.maxSitMinutes ?? Infinity;
+      const playCap = settings.maxPlayMinutes ?? 0;
+      let sat = 0;
+      let on = 0;
+      let sitFlag = false;
+      let playFlag = false;
+      plan.shifts.forEach((shift, s) => {
+        if (lineupIds(shift.lineup).includes(p.id)) {
+          sat = 0;
+          on += shift.durationMin;
+          if (playCap > 0 && on > playCap + EPS && !playFlag) {
+            playFlag = true;
+            warnings.push({
+              code: 'long-stint',
+              level: 'low',
+              playerId: p.id,
+              shift: s,
+              message: `${p.name} plays ${fmtMin(on)} min in a row (through ${shiftLabel(shift)}).`,
+            });
+          }
+        } else {
+          on = 0;
+          if (!isAvailable(input, p.id, s)) {
+            sat = 0;
+            return;
+          }
+          sat += shift.durationMin;
+          if (sat > sitCap + EPS && !sitFlag) {
+            sitFlag = true;
+            warnings.push({
+              code: 'long-sit',
+              level: 'low',
+              playerId: p.id,
+              shift: s,
+              message: `${p.name} sits ${fmtMin(sat)} min in a row (through ${shiftLabel(shift)}).`,
+            });
+          }
+        }
+      });
+      continue;
     }
 
     let run = input.initialSits?.[p.id] ?? 0;

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   addFoul, adjustClock, applyShift, endHalf, halfElapsed, minuteStatus, newGame, playedMs, pregamePlan,
-  replan, streakMs, subChanges, subIn, toggleClock, useTimeout,
+  replan, streakMs, subChanges, subIn, toggleClock, useTimeout, noChangeShiftDue, pregameInput,
 } from './game';
 import { lineupIds } from './planner';
 import { DEFAULT_SETTINGS, type Player, type Spot } from './types';
@@ -173,6 +173,34 @@ describe('ending a half', () => {
     const h2 = g.plan!.shifts.findIndex((sh) => sh.half === 1);
     expect(g.appliedShift).toBe(h2);
     expect(new Set(lineupIds(g.court))).toEqual(new Set(lineupIds(g.plan!.shifts[h2].lineup)));
+  });
+});
+
+describe('no-change shifts', () => {
+  it('reports a same-five shift as due once its start time passes, so Live can skip it', () => {
+    let g = started();
+    // Make shift 1 identical to shift 0.
+    const shifts = g.plan!.shifts.map((x, i) => (i === 1 ? { ...x, lineup: { ...g.plan!.shifts[0].lineup } } : x));
+    g = toggleClock({ ...g, plan: { shifts } }, 0);
+    const start1 = shifts[1].startMin * MIN;
+    expect(noChangeShiftDue(g, start1 - 1000)).toBe(null);
+    expect(noChangeShiftDue(g, start1 + 1000)).toBe(1);
+    g = applyShift(g, 1, start1 + 1000);
+    expect(noChangeShiftDue(g, start1 + 2000)).toBe(null);
+  });
+
+  it('never reports a shift that has subs in it', () => {
+    const g = toggleClock(started(), 0);
+    expect(subChanges(g, 1).length).toBeGreaterThan(0);
+    expect(noChangeShiftDue(g, 60 * MIN)).toBe(null);
+  });
+});
+
+describe('per-half shift counts', () => {
+  it('a 2nd-half arrival is available from the first 2nd-half shift', () => {
+    const settings = { ...S, shiftsByHalf: [2, 4] };
+    const g = { ...newGame(roster, settings, 0), attendance: { ...newGame(roster, settings, 0).attendance, hal: 'late' as const } };
+    expect(pregameInput(roster, g, settings).availability).toEqual({ hal: { from: 2 } });
   });
 });
 

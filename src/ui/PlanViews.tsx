@@ -9,6 +9,8 @@ type ViewProps = {
   minMinutes: number;
   current: number;
   played: (i: number) => boolean;
+  /** Longest a kid should play in a row, in minutes (0/undefined: flag stints over 2 shifts). */
+  maxPlayMin?: number;
 };
 
 const GROUP: Record<Spot, string> = { 1: 'top', 2: 'wing', 3: 'wing', 4: 'low', 5: 'low' };
@@ -131,7 +133,7 @@ export function LineupTable({ shifts, names, current, played }: ViewProps) {
 }
 
 /** Option C: each player's stints as bars on a game clock, so long stretches stand out. */
-export function Timeline({ shifts, players, names, minutes, minMinutes, current, played }: ViewProps) {
+export function Timeline({ shifts, players, names, minutes, minMinutes, current, played, maxPlayMin }: ViewProps) {
   const halves = [...new Set(shifts.map((s) => s.half))];
   const halfLen = Math.max(...shifts.map((s) => s.startMin + s.durationMin));
   const GAP = 3; // % of width for halftime
@@ -188,7 +190,7 @@ export function Timeline({ shifts, players, names, minutes, minMinutes, current,
                   else pieces.push({ half: sh.half, from: sh.startMin, to: sh.startMin + sh.durationMin });
                 }
                 const len = pieces.reduce((t, pc) => t + pc.to - pc.from, 0);
-                const long = st.i1 - st.i0 + 1 > 2;
+                const long = maxPlayMin ? len > maxPlayMin + 1e-6 : st.i1 - st.i0 + 1 > 2;
                 const isPlayed = played(st.i1);
                 return pieces.map((pc, j) => (
                   <span
@@ -206,7 +208,7 @@ export function Timeline({ shifts, players, names, minutes, minMinutes, current,
           </div>
         );
       })}
-      <p className="hint">Bars are time on court, labeled spot · minutes in a row. A red outline means more than 2 shifts straight.</p>
+      <p className="hint">Bars are time on court, labeled spot · minutes in a row. A red outline means {maxPlayMin ? `more than ${fmtMin(maxPlayMin)} minutes straight` : 'more than 2 shifts straight'}.</p>
     </div>
   );
 }
