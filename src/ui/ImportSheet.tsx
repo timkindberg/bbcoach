@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { encodeTeamLink, exportTeam, importTeam, parseTeamFile } from '../domain/teamFile';
+import { encodeTeamLink, exportTeam, importTeam, parseTeamFile, remapIds } from '../domain/teamFile';
 import { uid, useStore } from '../store';
 import { Sheet } from './common';
 
@@ -20,16 +20,23 @@ export function ImportSheet(props: { initialText?: string; onClose: () => void }
     try {
       const file = parseTeamFile(text);
       const res = importTeam(state.roster, file, uid);
+      const fix = <T,>(v: T) => remapIds(v, res.merged);
       set((s) => ({
         ...s,
         roster: res.roster,
-        opening: file.opening ? res.opening : s.opening,
-        closing: file.closing ? res.closing : s.closing,
+        opening: file.opening ? res.opening : fix(s.opening),
+        closing: file.closing ? res.closing : fix(s.closing),
+        game: fix(s.game),
+        undo: fix(s.undo),
+        savedPlans: fix(s.savedPlans),
       }));
       const extras = [file.opening && 'starting five', file.closing && 'closing five'].filter(Boolean).join(' and ');
+      const dupes = Object.keys(res.merged).length;
       setMsg({
         ok: true,
-        text: `Imported: ${res.added} added, ${res.updated} updated${extras ? `, plus the ${extras}` : ''}.`,
+        text:
+          `Imported: ${res.added} added, ${res.updated} updated${extras ? `, plus the ${extras}` : ''}.` +
+          (dupes ? ` Removed ${dupes} duplicate player${dupes === 1 ? '' : 's'}.` : ''),
       });
       setText('');
     } catch (e) {

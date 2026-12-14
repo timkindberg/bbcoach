@@ -17,7 +17,26 @@ export interface ImportResult {
   closing: Lineup | null;
   added: number;
   updated: number;
+  /** Duplicate players folded into one: removed id -> the id that was kept. */
+  merged: Record<string, string>;
 }
+
+/**
+ * Name key for matching: ignores case, accents' encoding, doubled spaces, and the invisible or
+ * non-breaking spaces that copying from a chat or notes app can slip in ("Leo\u00a0Shova").
+ */
+export function nameKey(name: string): string {
+  return name
+    .normalize('NFKC')
+    .replace(/[\u200b-\u200d\u2060\ufeff]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
+const cleanName = (name: string) => name.normalize('NFKC').replace(/[\u200b-\u200d\u2060\ufeff]/g, '').replace(/\s+/g, ' ').trim();
+const firstName = (name: string) => nameKey(name).split(' ')[0];
+const jersey = (n: unknown) => String(n ?? '').replace(/^#/, '').trim();
 
 const isSpot = (n: unknown): n is Spot => SPOTS.includes(n as Spot);
 
@@ -124,35 +143,73 @@ export function formatTeamText(file: TeamFile): string {
 
 /** Exact (case-insensitive) name match, else the only player whose name starts with it ("Owen K"). */
 function findByName(roster: Player[], name: string): Player | undefined {
-  const k = name.trim().toLowerCase();
-  const exact = roster.find((p) => p.name.trim().toLowerCase() === k);
+  const k = nameKey(name);
+  const exact = roster.find((p) => nameKey(p.name) === k);
   if (exact) return exact;
-  const starts = roster.filter((p) => p.name.trim().toLowerCase().startsWith(k));
+  const starts = roster.filter((p) => nameKey(p.name).startsWith(k));
   return starts.length === 1 ? starts[0] : undefined;
 }
 
-/** Merge a team file into a roster, matching players by name (case-insensitive) so ids and history survive. */
+/**
+ * The existing player an imported line refers to: same name, else same jersey number and first name
+ * ("Leo" #22 is "Leo Shova" #22), else the only player with that first name and no last name yet.
+ */
+function findExisting(roster: Player[], name: string, number: string, taken: Set<string>): Player | undefined {
+  const free = roster.filter((p) => !taken.has(p.id));
+  const k = nameKey(name);
+  const exact = free.find((p) => nameKey(p.name) === k);
+  if (exact) return exact;
+  const first = firstName(name);
+  if (number) {
+    const byNumber = free.filter((p) => jersey(p.number) === number && firstName(p.name) === first);
+    if (byNumber.length === 1) return byNumber[0];
+  }
+  const short = free.filter((p) => nameKey(p.name) === first);
+  return short.length === 1 ? short[0] : undefined;
+}
+
+/**
+ * Merge a team file into a roster, matching players by name so ids and history survive.
+ * Players already in the roster twice under the same name and number (from an earlier import that didn't match)
+ * are folded into one, keeping the first; `merged` says which ids went away.
+ */
 export function importTeam(roster: Player[], file: TeamFile, makeId: () => string): ImportResult {
-  const out = roster.map((p) => ({ ...p }));
-  const key = (s: string) => s.trim().toLowerCase();
+  const merged: Record<string, string> = {};
+  const keptByKey = new Map<string, Player>();
+  const out: Player[] = [];
+  for (const p of roster) {
+    // Same name and same jersey: one kid entered twice. Two kids can share a first name, so the number counts.
+    const k = `${nameKey(p.name)}#${jersey(p.number)}`;
+    const first = keptByKey.get(k);
+    if (first) merged[p.id] = first.id;
+    else {
+      const copy = { ...p };
+      keptByKey.set(k, copy);
+      out.push(copy);
+    }
+  }
   let added = 0;
   let updated = 0;
+  const taken = new Set<string>();
   for (const fp of file.players) {
     const spots = [...new Set(fp.spots)] as Spot[];
     const fields = {
-      name: fp.name.trim(),
-      number: String(fp.number ?? '').trim(),
+      name: cleanName(fp.name),
+      number: jersey(fp.number),
       primarySpot: spots[0],
       secondarySpots: spots.slice(1),
       tier: [1, 2, 3].includes(fp.tier as number) ? (fp.tier as Tier) : undefined,
       core: fp.core ? true : undefined,
     };
-    const existing = out.find((p) => key(p.name) === key(fp.name));
+    const existing = findExisting(out, fields.name, fields.number, taken);
     if (existing) {
       Object.assign(existing, fields);
+      taken.add(existing.id);
       updated++;
     } else {
-      out.push({ id: makeId(), ...fields });
+      const p = { id: makeId(), ...fields };
+      out.push(p);
+      taken.add(p.id);
       added++;
     }
   }
@@ -167,7 +224,14 @@ export function importTeam(roster: Player[], file: TeamFile, makeId: () => strin
   };
   const opening = resolve(file.opening);
   const closing = resolve(file.closing);
-  return { roster: out, opening, closing, added, updated };
+  return { roster: out, opening, closing, added, updated, merged };
+}
+
+/** Point every reference to a merged-away player at the one that was kept (lineups, plans, games). */
+export function remapIds<T>(value: T, merged: Record<string, string>): T {
+  if (value == null || !Object.keys(merged).length) return value;
+  const json = JSON.stringify(value).replace(/"([^"\\]*)"/g, (m, s: string) => (Object.hasOwn(merged, s) ? JSON.stringify(merged[s]) : m));
+  return JSON.parse(json) as T;
 }
 
 export function exportTeam(roster: Player[], closing: Lineup | null, opening: Lineup | null = null): TeamFile {

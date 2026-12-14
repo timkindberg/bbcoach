@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { decodeTeamLink, encodeTeamLink, exportTeam, formatTeamText, importTeam, parseTeamFile, type TeamFile } from './teamFile';
+import { decodeTeamLink, encodeTeamLink, exportTeam, formatTeamText, importTeam, parseTeamFile, remapIds, type TeamFile } from './teamFile';
 import type { Player } from './types';
 
 let n = 0;
@@ -108,5 +108,55 @@ describe('core players in the team text', () => {
     expect(roster.map((p) => !!p.core)).toEqual([true, true, false, true]);
     expect(formatTeamText(exportTeam(roster, null))).toContain('#22 Leo: 1 (core)');
     expect(formatTeamText(exportTeam(roster, null))).toContain('#45 Wayne: 2, 3\n');
+  });
+});
+
+describe('re-importing a team', () => {
+  const p = (id: string, name: string, number: string): Player => ({ id, name, number, primarySpot: 2, secondarySpots: [] });
+
+  it('matches names that differ only by invisible or non-breaking spaces', () => {
+    const roster = [p('a', 'Leo Shova', '22'), p('b', 'Owen Kindberg', '24')];
+    const res = importTeam(roster, parseTeamFile('#22 Leo Shova: 1 (core)\n#24 Owen​  Kindberg: cutter'), id);
+    expect(res.added).toBe(0);
+    expect(res.roster.map((x) => x.id)).toEqual(['a', 'b']);
+    expect(res.roster[0]).toMatchObject({ name: 'Leo Shova', primarySpot: 1, core: true });
+    expect(res.roster[1].name).toBe('Owen Kindberg');
+  });
+
+  it('matches by jersey number and first name, or a first-name-only player', () => {
+    const roster = [p('a', 'Leo S', '22'), p('b', 'Theo', '5')];
+    const res = importTeam(roster, parseTeamFile('#22 Leo Shova: 1\n#5 Theo Socrates: 5'), id);
+    expect(res.added).toBe(0);
+    expect(res.roster.map((x) => x.name)).toEqual(['Leo Shova', 'Theo Socrates']);
+  });
+
+  it('does not guess between two players with the same first name', () => {
+    const roster = [p('a', 'Owen', '24'), p('b', 'Owen', '50')];
+    const res = importTeam(roster, parseTeamFile('#24 Owen Kindberg: cutter\n#50 Owen Shrimpton: screener'), id);
+    // number + first name picks each one
+    expect(res.added).toBe(0);
+    expect(res.roster.find((x) => x.id === 'b')!.name).toBe('Owen Shrimpton');
+  });
+
+  it('folds players already listed twice into one and reports the merge', () => {
+    const roster = [p('a', 'Leo Shova', '22'), p('b', 'Ari', '42'), p('a2', 'Leo Shova', '22')];
+    const res = importTeam(roster, parseTeamFile('#22 Leo Shova: 1\n#42 Ari: cutter\nClose: 1 Leo Shova, 2 Ari'), id);
+    expect(res.roster.map((x) => x.id)).toEqual(['a', 'b']);
+    expect(res.merged).toEqual({ a2: 'a' });
+    expect(res.closing).toMatchObject({ 1: 'a', 2: 'b' });
+  });
+
+  it('remaps ids in plans and lineups after a merge', () => {
+    const plan = { attendance: { a2: 'present', b: 'absent' }, shifts: [{ 1: 'a2', 2: 'b' }], name: 'a2 plan' };
+    expect(remapIds(plan, { a2: 'a' })).toEqual({ attendance: { a: 'present', b: 'absent' }, shifts: [{ 1: 'a', 2: 'b' }], name: 'a2 plan' });
+    expect(remapIds(null, { a2: 'a' })).toBeNull();
+  });
+
+  it('importing the same text twice never duplicates', () => {
+    const text = '#22 Leo Shova: 1 (core)\n#20 Danny Clemandot: 1 (core)\n#50 Owen Shrimpton: screener';
+    const once = importTeam([], parseTeamFile(text), id);
+    const twice = importTeam(once.roster, parseTeamFile(text), id);
+    expect(twice.roster).toHaveLength(3);
+    expect(twice.added).toBe(0);
   });
 });
