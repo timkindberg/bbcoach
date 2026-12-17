@@ -9,7 +9,7 @@ import { uid, useStore } from '../store';
 import { applySavedPlan, savePlan, type SavedPlan } from '../domain/savedPlans';
 import { LineupPicker } from './LineupPicker';
 import { shortNames } from '../domain/names';
-import { LineupTable, SubSheet, Timeline } from './PlanViews';
+import { LineupTable, SubSheet, Timeline, byCoreLevelName } from './PlanViews';
 
 type View = 'subs' | 'table' | 'timeline' | 'chart' | 'shifts';
 const VIEWS: { v: View; label: string }[] = [
@@ -335,13 +335,7 @@ function RotationChart(props: {
   onTap: (c: Cell) => void;
 }) {
   const { shifts, names, minutes, minMinutes, warnings, locked, current, lateIds, sel, onTap } = props;
-  // Core kids first, then balancing level (3 = strongest; no level counts as 2, like the planner), then name.
-  const rows = [...props.players].sort(
-    (a, b) =>
-      Number(!!b.core) - Number(!!a.core) ||
-      (b.tier ?? 2) - (a.tier ?? 2) ||
-      (names.get(a.id) ?? '').localeCompare(names.get(b.id) ?? ''),
-  );
+  const rows = [...props.players].sort(byCoreLevelName(names));
   const spotOf = shifts.map((sh) => {
     const m = new Map<string, Spot>();
     for (const sp of SPOTS) {

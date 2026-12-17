@@ -17,6 +17,12 @@ const GROUP: Record<Spot, string> = { 1: 'top', 2: 'wing', 3: 'wing', 4: 'low', 
 const halfName = (h: number) => (h === 0 ? '1st half' : h === 1 ? '2nd half' : `Half ${h + 1}`);
 const clock = (m: number) => `${Math.floor(m)}:${String(Math.round((m % 1) * 60)).padStart(2, '0')}`;
 
+/** Core kids first, then balancing level (3 = strongest; no level counts as 2, like the planner), then name A–Z. */
+export const byCoreLevelName = (names: Map<string, string>) => (a: Player, b: Player) =>
+  Number(!!b.core) - Number(!!a.core) ||
+  (b.tier ?? 2) - (a.tier ?? 2) ||
+  (names.get(a.id) ?? '').localeCompare(names.get(b.id) ?? '');
+
 function onCourt(sh: Shift): Map<string, Spot> {
   const m = new Map<string, Spot>();
   for (const sp of SPOTS) {
@@ -155,7 +161,7 @@ export function Timeline({ shifts, players, names, minutes, minMinutes, current,
       });
       return { p, stints };
     })
-    .sort((a, b) => (a.stints[0]?.i0 ?? 99) - (b.stints[0]?.i0 ?? 99) || a.p.primarySpot - b.p.primarySpot);
+    .sort((a, b) => byCoreLevelName(names)(a.p, b.p));
   const nowX = current >= 0 && shifts[current] ? x(shifts[current].half, shifts[current].startMin) : null;
 
   return (
