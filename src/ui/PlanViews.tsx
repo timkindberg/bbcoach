@@ -126,7 +126,14 @@ export function LineupTable({ shifts, names, current, played }: ViewProps) {
                 const isNew = !!id && !!prev && !prev.has(id);
                 return (
                   <td key={sp} className={isNew ? 'new' : ''}>
-                    {id ? names.get(id) : '—'}
+                    {id ? (
+                      <>
+                        <i className={`sp ${GROUP[sp]}`}>{sp}</i>
+                        {names.get(id)}
+                      </>
+                    ) : (
+                      '—'
+                    )}
                   </td>
                 );
               })}
