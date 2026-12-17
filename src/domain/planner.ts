@@ -1,3 +1,4 @@
+import { pairsOf, partnerOf, sideOf } from './pairs.js';
 import { ROLE_NAME, ROLE_SPOTS, ROLES, hasRole, playsSpot, roleOfSpot } from './roles.js';
 import { SPOTS, type Lineup, type Plan, type PlanWarning, type Player, type Settings, type Shift, type Spot } from './types.js';
 
@@ -63,6 +64,12 @@ const EPS = 1e-6;
 // "Always at least N core kids on the floor" is the coach's rule: above the start/close fives and roles.
 const W_CORE = 20_000; // per core player short in a shift
 const W_CLOSE = 12_000; // per opening/closing-lineup player missing from that shift (beats a couple of long-sit penalties)
+// Cutter + screener pairs practise together, so they go on and come off together: above roles and sit limits,
+// below the minimum, spot 1, core kids and the coach's start/close fives.
+const W_PAIR = 4_000; // per shift with one kid of a pair on court and the other on the bench
+const W_PAIR_SIDE = 1; // a pair on court works the same side (2 + 4, or 3 + 5)
+// Two "weaker" pairs (levels add up below the average pair) on court at once leaves the floor thin.
+const W_WEAK_PAIRS = 1_500;
 
 export function lists(player: Player, spot: Spot): boolean {
   return player.primarySpot === spot || player.secondarySpots.includes(spot);
@@ -132,7 +139,14 @@ export function assignSpots(group: Player[]): { lineup: Lineup; cost: number } {
   let bestCost = Infinity;
   for (const perm of PERMS) {
     let c = 0;
-    for (let j = 0; j < group.length; j++) c += spotCost(group[j], perm[j]);
+    for (let j = 0; j < group.length; j++) {
+      c += spotCost(group[j], perm[j]);
+      // A cutter and screener pair on opposite sides of the set: nudge them to the same side.
+      const k = group[j].partner ? group.findIndex((q) => q.id === group[j].partner) : -1;
+      if (k > j && roleOfSpot(perm[j]) !== roleOfSpot(perm[k]) && sideOf(perm[j]) && sideOf(perm[k]) && sideOf(perm[j]) !== sideOf(perm[k])) {
+        c += W_PAIR_SIDE;
+      }
+    }
     // An empty spot 1 (short-handed) is as bad as a non-guard there.
     if (group.length < 5 && !perm.slice(0, group.length).includes(1)) c += W_SPOT1;
     if (c < bestCost) {
@@ -188,6 +202,18 @@ export function planGame(input: PlanInput): PlanResult {
     lockedSets[s] ? 0 : Math.min(settings.minCore ?? 0, players.filter((_, p) => isCore[p] && avail[s][p]).length, size[s]),
   );
 
+  const tierOf = players.map((p) => p.tier ?? 2);
+  // Pairs: partner index per player (-1 = none), and the pairs whose average level is under the middle.
+  const partner = players.map((p) => {
+    const q = partnerOf(p, players);
+    return q ? idx.get(q.id)! : -1;
+  });
+  const pairList = pairsOf(players).map(([a, b]) => [idx.get(a.id)!, idx.get(b.id)!] as const);
+  // A pair is "weaker" when its two levels add up to less than the average pair's (no levels set = no weaker pairs).
+  const pairLevel = pairList.map(([a, b]) => tierOf[a] + tierOf[b]);
+  const avgPairLevel = pairLevel.reduce((x, y) => x + y, 0) / Math.max(1, pairLevel.length);
+  const weakPairs = pairList.filter((_, i) => pairLevel[i] < avgPairLevel - EPS);
+
   // The most a player could possibly play, so we never chase an impossible minimum.
   const reachable = players.map((_, p) => {
     let m = base[p];
@@ -198,7 +224,6 @@ export function planGame(input: PlanInput): PlanResult {
   });
   const target = reachable.map((r) => Math.min(settings.minMinutes, r));
   const active = players.map((_, p) => free.some((s) => avail[s][p]));
-  const tierOf = players.map((p) => p.tier ?? 2);
   const avgTier = tierOf.reduce((a, b) => a + b, 0) / Math.max(1, n);
 
   const assignCache = new Map<string, { lineup: Lineup; cost: number }>();
@@ -237,6 +262,17 @@ export function planGame(input: PlanInput): PlanResult {
       let k = 0;
       for (const p of sets[s]) if (isCore[p]) k++;
       if (k < coreNeed[s]) c += W_CORE * (coreNeed[s] - k);
+    }
+    for (let s = 0; s < S; s++) {
+      if (lockedSets[s]) continue;
+      for (const [a, b] of pairList) {
+        if (avail[s][a] && avail[s][b] && sets[s].includes(a) !== sets[s].includes(b)) c += W_PAIR;
+      }
+      if (weakPairs.length > 1) {
+        let k = 0;
+        for (const [a, b] of weakPairs) if (sets[s].includes(a) && sets[s].includes(b)) k++;
+        if (k > 1) c += W_WEAK_PAIRS * (k - 1);
+      }
     }
     let sum = 0;
     let cnt = 0;
@@ -306,7 +342,16 @@ export function planGame(input: PlanInput): PlanResult {
       else {
         const cands = players.map((_, p) => p).filter((p) => avail[s][p]);
         cands.sort((a, b) => mins[a] - mins[b] || sits[b] - sits[a] || a - b);
-        set = cands.slice(0, size[s]);
+        // Pairs go on together: take a kid's available partner with them when there's room for both.
+        set = [];
+        for (const p of cands) {
+          if (set.length >= size[s] || set.includes(p)) continue;
+          const q = partner[p];
+          if (q >= 0 && avail[s][q]) {
+            if (set.length + 2 <= size[s]) set.push(p, q);
+          } else set.push(p);
+        }
+        for (const p of cands) if (set.length < size[s] && !set.includes(p)) set.push(p);
         if (!set.some((p) => lists(players[p], 1))) {
           const pg = cands.find((p) => lists(players[p], 1) && !set.includes(p));
           if (pg !== undefined && set.length) set[set.length - 1] = pg;
@@ -337,10 +382,20 @@ export function planGame(input: PlanInput): PlanResult {
         if (!bench.length || !sets[s].length) continue;
         const i = Math.floor(rand() * sets[s].length);
         const old = sets[s][i];
-        sets[s][i] = pick(bench);
+        const nw = pick(bench);
+        sets[s][i] = nw;
+        // Swap a whole pair for a whole pair (or a partner along with the kid) half the time.
+        const po = partner[old];
+        const pn = partner[nw];
+        const j = po >= 0 ? sets[s].indexOf(po) : -1;
+        const pair = j >= 0 && pn >= 0 && avail[s][pn] && !sets[s].includes(pn) && rand() < 0.5;
+        if (pair) sets[s][j] = pn;
         const nc = cost(sets);
         if (nc <= c) c = nc;
-        else sets[s][i] = old;
+        else {
+          sets[s][i] = old;
+          if (pair) sets[s][j] = po;
+        }
       } else {
         // Trade shifts between two players (keeps their minutes unchanged).
         const t = pick(free);
@@ -354,11 +409,26 @@ export function planGame(input: PlanInput): PlanResult {
         const ib = sets[t].indexOf(b);
         sets[s][ia] = b;
         sets[t][ib] = a;
+        // Trade partners too, so a pair moves between shifts as a unit.
+        const pa = partner[a];
+        const pb = partner[b];
+        const ja = pa >= 0 ? sets[s].indexOf(pa) : -1;
+        const jb = pb >= 0 ? sets[t].indexOf(pb) : -1;
+        const both =
+          ja >= 0 && jb >= 0 && pa !== b && pb !== a && !sets[t].includes(pa) && !sets[s].includes(pb) && avail[t][pa] && avail[s][pb] && rand() < 0.5;
+        if (both) {
+          sets[s][ja] = pb;
+          sets[t][jb] = pa;
+        }
         const nc = cost(sets);
         if (nc <= c) c = nc;
         else {
           sets[s][ia] = a;
           sets[t][ib] = b;
+          if (both) {
+            sets[s][ja] = pa;
+            sets[t][jb] = pb;
+          }
         }
       }
     }
@@ -531,6 +601,25 @@ export function validatePlan(input: PlanInput, plan: Plan): { warnings: PlanWarn
         });
       }
     });
+  }
+
+  // Pairs split up (one on, one off), once per pair.
+  for (const [a, b] of pairsOf(players)) {
+    const s = plan.shifts.findIndex((shift, i) => {
+      if (input.shifts?.[i]?.locked || !isAvailable(input, a.id, i) || !isAvailable(input, b.id, i)) return false;
+      const ids = lineupIds(shift.lineup);
+      return ids.includes(a.id) !== ids.includes(b.id);
+    });
+    if (s >= 0) {
+      const ids = lineupIds(plan.shifts[s].lineup);
+      const [on, off] = ids.includes(a.id) ? [a, b] : [b, a];
+      warnings.push({
+        code: 'pair-split',
+        level: 'low',
+        shift: s,
+        message: `${shiftLabel(plan.shifts[s])}: ${on.name} plays without partner ${off.name}.`,
+      });
+    }
   }
 
   for (const p of players) {

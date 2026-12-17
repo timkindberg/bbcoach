@@ -13,6 +13,8 @@ export interface Player {
   tier?: Tier;
   /** One of the coach's core players; plans keep a minimum number of them on court. */
   core?: boolean;
+  /** Id of this kid's cutter/screener partner. Plans keep the pair on court together and sub them as a pair. */
+  partner?: string;
 }
 
 export interface Settings {
@@ -80,7 +82,8 @@ export type WarningCode =
   | 'unavailable'
   | 'duplicate'
   | 'closing'
-  | 'few-core';
+  | 'few-core'
+  | 'pair-split';
 
 export interface PlanWarning {
   code: WarningCode;

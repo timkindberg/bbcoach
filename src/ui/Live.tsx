@@ -158,7 +158,14 @@ export function Live() {
     if (sel && 'bench' in sel) {
       const b = sel.bench;
       act((g) => subIn(g, b, spot, Date.now()));
-      setToast(`${nm(b)} in for ${nm(id)} at ${spot}.`);
+      // Cutter + screener pairs go in and out together: remind the coach to swap the partners too.
+      const pIn = byId.get(b)?.partner;
+      const pOut = id ? byId.get(id)?.partner : undefined;
+      const pairHint =
+        pIn && pOut && pIn !== id && !courtIds.includes(pIn) && courtIds.includes(pOut) && byId.get(pIn)?.partner === b && byId.get(pOut)?.partner === id
+          ? ` Now ${nm(pIn)} for ${nm(pOut)} to keep the pairs together.`
+          : '';
+      setToast(`${nm(b)} in for ${nm(id)} at ${spot}.${pairHint}`);
       setSel(null);
     } else if (sel && 'spot' in sel) {
       if (sel.spot !== spot) {

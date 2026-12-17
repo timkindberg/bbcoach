@@ -160,3 +160,43 @@ describe('re-importing a team', () => {
     expect(twice.added).toBe(0);
   });
 });
+
+describe('cutter + screener pairs in team text', () => {
+  const text = [
+    '#5 Theo Socrates: 5, 4',
+    '#24 Owen Kindberg: cutter',
+    '#12 Roman Rosfeld: 4, 5',
+    '#42 Ari Proctor: cutter',
+    'Pair: Theo + Owen',
+    'Pairs: Roman Rosfeld + Ari',
+  ].join('\n');
+
+  it('parses Pair lines', () => {
+    expect(parseTeamFile(text).pairs).toEqual([
+      ['Theo', 'Owen'],
+      ['Roman Rosfeld', 'Ari'],
+    ]);
+  });
+
+  it('links the kids on import and writes the pairs back out', () => {
+    let n = 0;
+    const res = importTeam([], parseTeamFile(text), () => `id${n++}`);
+    const by = (name: string) => res.roster.find((p) => p.name.startsWith(name))!;
+    expect(by('Theo').partner).toBe(by('Owen').id);
+    expect(by('Ari').partner).toBe(by('Roman').id);
+    const out = formatTeamText(exportTeam(res.roster, null));
+    expect(out).toContain('Pair: Theo Socrates + Owen Kindberg');
+    expect(out).toContain('Pair: Roman Rosfeld + Ari Proctor');
+  });
+
+  it('re-importing text without Pair lines clears the pairs', () => {
+    let n = 0;
+    const first = importTeam([], parseTeamFile(text), () => `id${n++}`);
+    const again = importTeam(first.roster, parseTeamFile(text.split('\n').slice(0, 4).join('\n')), () => `id${n++}`);
+    expect(again.roster.every((p) => !p.partner)).toBe(true);
+  });
+
+  it('says which name in a pair it could not find', () => {
+    expect(() => importTeam([], parseTeamFile(text + '\nPair: Zed + Ari'), () => 'x' + Math.random())).toThrow('no player called "Zed"');
+  });
+});

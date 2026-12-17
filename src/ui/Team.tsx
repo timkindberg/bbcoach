@@ -3,6 +3,7 @@ import { DEFAULT_SETTINGS, type Player, type Settings, type Spot, type Tier } fr
 import { uid, useStore } from '../store';
 import { ROLE_HINT, ROLE_LABEL, ROLE_SHORT, ROLES, hasRole, playerRoles, setMainRole, toggleRole, type Role } from '../domain/roles';
 import { Sheet, SpotGroupPicker, spotsText } from './common';
+import { pairsOf, partnerOf, setPartner } from '../domain/pairs';
 import { ImportSheet } from './ImportSheet';
 import { ShareSheet } from './ShareSheet';
 
@@ -32,6 +33,8 @@ export function Team({
   const [showSettings, setShowSettings] = useState(false);
   const [showImport, setShowImport] = useState(false);
   const [showShare, setShowShare] = useState(false);
+  const [showPairs, setShowPairs] = useState(false);
+  const pairCount = pairsOf(state.roster).length;
   const roster = [...state.roster].sort((a, b) => Number(a.number) - Number(b.number) || a.name.localeCompare(b.name));
 
   const save = (p: Player) =>
@@ -39,7 +42,7 @@ export function Team({
       ...s,
       roster: s.roster.some((x) => x.id === p.id) ? s.roster.map((x) => (x.id === p.id ? p : x)) : [...s.roster, p],
     }));
-  const remove = (id: string) => set((s) => ({ ...s, roster: s.roster.filter((x) => x.id !== id) }));
+  const remove = (id: string) => set((s) => ({ ...s, roster: setPartner(s.roster, id, null).filter((x) => x.id !== id) }));
 
   return (
     <div className="screen scroll">
@@ -84,7 +87,10 @@ export function Team({
             <li key={p.id} className="roster-row">
               <button className="roster-open" onClick={() => setEditing(p)}>
                 <span className="jersey">#{p.number}</span>
-                <span className="roster-name">{p.name}</span>
+                <span className="roster-name">
+                  {p.name}
+                  {partnerOf(p, state.roster) && <small className="pair-note">pair: {shortName(partnerOf(p, state.roster)!.name)}</small>}
+                </span>
               </button>
               <div className="role-chips" role="group" aria-label={`${p.name}'s roles`}>
                 {ROLES.map((r) => (
@@ -114,6 +120,12 @@ export function Team({
       <button className="btn big" onClick={() => setEditing('new')}>
         + Add player
       </button>
+      {roster.length > 1 && (
+        <button className="btn ghost pairs-btn" onClick={() => setShowPairs(true)}>
+          Cutter + screener pairs{pairCount ? ` (${pairCount})` : ''}
+        </button>
+      )}
+      {showPairs && <PairsSheet onClose={() => setShowPairs(false)} />}
       {editing && (
         <PlayerEditor
           player={editing === 'new' ? null : editing}
@@ -184,6 +196,7 @@ function PlayerEditor(props: {
             secondarySpots: secondary.filter((s) => s !== primary),
             tier,
             core: props.player?.core,
+            partner: props.player?.partner,
           });
         }}
       >
@@ -328,6 +341,86 @@ function SettingsSheet(props: { settings: Settings; onChange: (s: Settings) => v
         <button type="button" className="btn ghost" onClick={() => props.onChange(DEFAULT_SETTINGS)}>
           Reset to defaults
         </button>
+      </div>
+    </Sheet>
+  );
+}
+
+/** "Owen Kindberg" -> "Owen K." (two kids can share a first name). */
+function shortName(name: string): string {
+  const [first, ...rest] = name.trim().split(/\s+/);
+  return rest.length ? `${first} ${rest[rest.length - 1][0]}.` : first;
+}
+
+/** Link kids who practise the screen and cut together. Plans keep a pair on court together and sub them as a pair. */
+function PairsSheet(props: { onClose: () => void }) {
+  const { state, set } = useStore();
+  const roster = [...state.roster].sort((a, b) => a.name.localeCompare(b.name));
+  const pairs = pairsOf(roster);
+  const paired = new Set(pairs.flat().map((p) => p.id));
+  const free = roster.filter((p) => !paired.has(p.id));
+  const [a, setA] = useState('');
+  const [b, setB] = useState('');
+  const link = (id: string, partner: string | null) => set((s) => ({ ...s, roster: setPartner(s.roster, id, partner) }));
+  const label = (p: Player) => `${p.name} (${playerRoles(p).map((r) => ROLE_SHORT[r]).join('/')})`;
+
+  return (
+    <Sheet title="Cutter + screener pairs" onClose={props.onClose}>
+      <div className="form">
+        <p className="hint">
+          Link two kids who practise the screen and cut together. Plans keep each pair on court together and sub them in and
+          out as a pair. The 1s rotate on their own. Pairs give way to the minimum minutes, core kids and the start and close
+          fives. With Balancing levels set (in each kid's editor), plans keep the two weaker pairs off the court together.
+        </p>
+        {pairs.length > 0 && (
+          <ul className="pair-list">
+            {pairs.map(([x, y]) => (
+              <li key={x.id} className="pair-row">
+                <span>
+                  <b>{x.name}</b> + <b>{y.name}</b>
+                </span>
+                <button type="button" className="btn ghost small" onClick={() => link(x.id, null)}>
+                  Unpair
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+        {free.length >= 2 ? (
+          <div className="pair-make">
+            <select value={a} onChange={(e) => setA(e.target.value)} aria-label="First kid">
+              <option value="">Pick a kid…</option>
+              {free.filter((p) => p.id !== b).map((p) => (
+                <option key={p.id} value={p.id}>
+                  {label(p)}
+                </option>
+              ))}
+            </select>
+            <span className="pair-plus">+</span>
+            <select value={b} onChange={(e) => setB(e.target.value)} aria-label="Partner">
+              <option value="">Partner…</option>
+              {free.filter((p) => p.id !== a).map((p) => (
+                <option key={p.id} value={p.id}>
+                  {label(p)}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              className="btn"
+              disabled={!a || !b || a === b}
+              onClick={() => {
+                link(a, b);
+                setA('');
+                setB('');
+              }}
+            >
+              Pair
+            </button>
+          </div>
+        ) : (
+          <p className="hint">Everyone who can be paired is paired.</p>
+        )}
       </div>
     </Sheet>
   );

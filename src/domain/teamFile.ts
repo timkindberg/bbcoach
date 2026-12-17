@@ -1,3 +1,4 @@
+import { pairsOf, setPartner } from './pairs.js';
 import { SPOTS, type Lineup, type Player, type Spot, type Tier } from './types.js';
 
 /**
@@ -9,6 +10,8 @@ export interface TeamFile {
   players: { name: string; number?: string; spots: number[]; tier?: number; core?: boolean }[];
   opening?: Record<string, string>;
   closing?: Record<string, string>;
+  /** Cutter + screener pairs, by name. */
+  pairs?: [string, string][];
 }
 
 export interface ImportResult {
@@ -62,6 +65,7 @@ function parseJson(t: string): TeamFile {
   }
 }
 
+const PAIR_LINE = /^pairs?\s*:\s*(.*)$/i;
 const LINEUP_LINE = /^(start(?:ing)?|open(?:ing)?|clos(?:e|ing))(?:\s+five|\s+lineup)?\s*:\s*(.*)$/i;
 const SPOT_WORDS = String.raw`(?:[1-5]|cutters?|cut|screeners?|scr|point|pg)`;
 const SPOT_LIST = String.raw`(${SPOT_WORDS}(?:[\s,/]+${SPOT_WORDS})*)`;
@@ -89,6 +93,7 @@ function parseSpots(text: string): number[] {
  *   #40 Miles: 1, cutter
  *   Start: 1 Leo, 2 Miles, 3 Ari, 4 Wayne, 5 Roman
  *   Close: 1 Leo, 2 Ari, 3 Owen K, 4 Miles, 5 Roman
+ *   Pair: Theo + Owen K
  *
  * Spots (or roles: 1, cutter = 2/3, screener = 4/5) after the colon are in order: main first. Lineup names can be shortened
  * to anything that matches only one player ("Owen K").
@@ -98,6 +103,16 @@ export function parseTeamText(text: string): TeamFile {
   text.split(/\r?\n/).forEach((raw, i) => {
     const line = raw.replace(/[\u2018\u2019]/g, "'").trim();
     if (!line || line.startsWith('//')) return;
+    const pl = line.match(PAIR_LINE);
+    if (pl) {
+      // "Pair: Theo + Owen K" or "Pairs: Theo + Owen K, Roman + Ari"
+      for (const part of pl[1].split(/[,;]/).map((x) => x.trim()).filter(Boolean)) {
+        const names = part.split(/\s*(?:\+|&|\/|\bwith\b|\band\b)\s*/i).map((x) => x.trim()).filter(Boolean);
+        if (names.length !== 2) throw new Error(`Line ${i + 1}: write each pair as two names, like "Pair: Theo + Owen K".`);
+        (file.pairs ??= []).push([names[0], names[1]]);
+      }
+      return;
+    }
     const lm = line.match(LINEUP_LINE);
     if (lm) {
       const lu: Record<string, string> = {};
@@ -138,6 +153,7 @@ export function formatTeamText(file: TeamFile): string {
   };
   lu('Start', file.opening);
   lu('Close', file.closing);
+  for (const [a, b] of file.pairs ?? []) lines.push(`Pair: ${a} + ${b}`);
   return lines.join('\n');
 }
 
@@ -224,7 +240,17 @@ export function importTeam(roster: Player[], file: TeamFile, makeId: () => strin
   };
   const opening = resolve(file.opening);
   const closing = resolve(file.closing);
-  return { roster: out, opening, closing, added, updated, merged };
+  // The pasted text is the team: kids in it get exactly the pairs it lists (none if it lists none).
+  let team = out;
+  for (const p of out) if (taken.has(p.id) && p.partner) team = setPartner(team, p.id, null);
+  for (const [a, b] of file.pairs ?? []) {
+    const pa = findByName(team, a);
+    const pb = findByName(team, b);
+    if (!pa) throw new Error(`Pair: no player called "${a}".`);
+    if (!pb) throw new Error(`Pair: no player called "${b}".`);
+    if (pa.id !== pb.id) team = setPartner(team, pa.id, pb.id);
+  }
+  return { roster: team, opening, closing, added, updated, merged };
 }
 
 /** Point every reference to a merged-away player at the one that was kept (lineups, plans, games). */
@@ -245,6 +271,8 @@ export function exportTeam(roster: Player[], closing: Lineup | null, opening: Li
       ...(p.core ? { core: true } : {}),
     })),
   };
+  const pairs = pairsOf(roster).map(([a, b]): [string, string] => [a.name, b.name]);
+  if (pairs.length) file.pairs = pairs;
   const names = (lu: Lineup | null) => {
     if (!lu || !SPOTS.some((s) => lu[s])) return undefined;
     const m: Record<string, string> = {};
