@@ -335,8 +335,12 @@ function RotationChart(props: {
   onTap: (c: Cell) => void;
 }) {
   const { shifts, names, minutes, minMinutes, warnings, locked, current, lateIds, sel, onTap } = props;
+  // Core kids first, then balancing level (3 = strongest; no level counts as 2, like the planner), then name.
   const rows = [...props.players].sort(
-    (a, b) => a.primarySpot - b.primarySpot || (names.get(a.id) ?? '').localeCompare(names.get(b.id) ?? ''),
+    (a, b) =>
+      Number(!!b.core) - Number(!!a.core) ||
+      (b.tier ?? 2) - (a.tier ?? 2) ||
+      (names.get(a.id) ?? '').localeCompare(names.get(b.id) ?? ''),
   );
   const spotOf = shifts.map((sh) => {
     const m = new Map<string, Spot>();
