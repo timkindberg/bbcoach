@@ -2003,6 +2003,17 @@ i.sp.low, .tl-bar.low { background: #8b4fd6; }
   text-overflow: ellipsis;
 }
 
+/* Spot number above each name, so full names still fit on a phone. */
+.lt td i.sp {
+  display: flex;
+  width: 16px;
+  min-width: 0;
+  height: 16px;
+  margin: 0 auto 3px;
+  font-size: 10px;
+  border-radius: 4px;
+}
+
 .lt td.lt-time {
   background: transparent;
   color: var(--muted);
