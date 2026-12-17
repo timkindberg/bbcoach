@@ -30,7 +30,10 @@ export function ImportSheet(props: { initialText?: string; onClose: () => void }
         undo: fix(s.undo),
         savedPlans: fix(s.savedPlans),
       }));
-      const extras = [file.opening && 'starting five', file.closing && 'closing five'].filter(Boolean).join(' and ');
+      const np = file.pairs?.length ?? 0;
+      const extras = [file.opening && 'starting five', file.closing && 'closing five', np && `${np} pair${np === 1 ? '' : 's'}`]
+        .filter(Boolean)
+        .join(' and ');
       const dupes = Object.keys(res.merged).length;
       setMsg({
         ok: true,
