@@ -8,6 +8,7 @@ import { SPOTS, type PlanWarning, type Player, type Settings, type Shift, type S
 import { uid, useStore } from '../store';
 import { applySavedPlan, savePlan, type SavedPlan } from '../domain/savedPlans';
 import { LineupPicker } from './LineupPicker';
+import { manualStartingFive } from '../domain/manual';
 import { shortNames } from '../domain/names';
 import { LineupTable, SubSheet, Timeline, byCoreLevelName } from './PlanViews';
 
@@ -185,6 +186,29 @@ export function PlanScreen() {
         <button className="btn big" onClick={generate} disabled={present.length < 1}>
           {game.plan ? 'Re-generate plan' : 'Generate plan'}
         </button>
+      )}
+      {!live && (
+        <button
+          className="btn big ghost"
+          disabled={present.length < 1}
+          onClick={() =>
+            set((s) =>
+              s.game
+                ? {
+                    ...s,
+                    tab: 'live',
+                    undo: [],
+                    game: { ...s.game, manual: true, phase: 'live', appliedShift: -1, court: manualStartingFive(s.game, s.roster, s.opening) },
+                  }
+                : s,
+            )
+          }
+        >
+          Start in manual mode
+        </button>
+      )}
+      {!live && (
+        <p className="hint">Manual mode: no plan. You sub by feel, the app tracks minutes and suggests who comes in.</p>
       )}
       {!live && game.plan && game.needsReplan && (
         <p className="banner warn">{game.needsReplan} since this plan was made. Re-generate to update it.</p>

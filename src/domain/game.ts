@@ -137,7 +137,7 @@ export function endHalf(g: Game, settings: Settings, now: number): Game {
   // This also resets the plan position if subs were run ahead into this half before the break.
   const i = next.plan?.shifts.findIndex((sh) => sh.half === next.half) ?? -1;
   const shift = i >= 0 ? next.plan!.shifts[i] : undefined;
-  if (shift && shift.startMin === 0 && !next.needsReplan) {
+  if (shift && shift.startMin === 0 && !next.needsReplan && !next.manual) {
     const court = shiftTarget(next, i);
     if (court) return resetStreaks(next.court, { ...next, court, appliedShift: i });
   }
@@ -158,6 +158,14 @@ export function subIn(g: Game, benchId: string, spot: Spot, now: number): Game {
   if (existing) court[existing] = null;
   court[spot] = benchId;
   return advanceIfMatches(resetStreaks(c.court, { ...c, court, players: { ...c.players, [benchId]: ensurePlayer(c, benchId) } }));
+}
+
+/** Put a whole new five on court at once (a manual sub with spot switches). */
+export function applyLineup(g: Game, court: Lineup, now: number): Game {
+  const c = commit(g, now);
+  const players = { ...c.players };
+  for (const id of lineupIds(court)) players[id] = ensurePlayer(c, id);
+  return resetStreaks(c.court, { ...c, court: { ...emptyLineup(), ...court }, players });
 }
 
 /** Move a court player to another spot, swapping with whoever is there. */
@@ -454,9 +462,14 @@ export function replan(roster: Player[], g: Game, settings: Settings, now: numbe
 export function resumePlan(roster: Player[], g: Game, settings: Settings, now: number, closing?: Lineup | null) {
   const elapsed = halfElapsed(g, now);
   let applied = g.appliedShift;
-  (g.plan?.shifts ?? []).forEach((sh, i) => {
+  // A game run by hand from tip-off has no plan yet: start from empty shifts, then skip the ones already played.
+  const wasPlanned = !!g.plan;
+  const plan = g.plan ?? { shifts: makeShiftSlots(settings).map((s) => ({ ...s, lineup: emptyLineup() })) };
+  g = { ...g, plan };
+  plan.shifts.forEach((sh, i) => {
     if (i > applied && (sh.half < g.half || (sh.half === g.half && sh.startMin * 60000 <= elapsed))) applied = i;
   });
+  if (!wasPlanned && plan.shifts[applied]) plan.shifts[applied] = { ...plan.shifts[applied], lineup: { ...g.court } };
   const base: Game = { ...g, appliedShift: applied, manual: undefined };
   const res = replan(roster, base, settings, now, closing);
   return { game: { ...base, plan: res.plan, needsReplan: undefined }, warnings: res.warnings };
