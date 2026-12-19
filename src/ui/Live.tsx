@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { alertCrossing } from '../domain/alerts';
 import {
-  addFoul, addStat, adjustClock, applyShift, endHalf, ensurePlayer, halfElapsed, minimumsProgress, resumePlan, minuteStatus, moveSpot,
+  addFoul, addStat, adjustClock, applyLineup, applyShift, endHalf, ensurePlayer, halfElapsed, minimumsProgress, resumePlan, minuteStatus, moveSpot,
   nextShiftIndex, noChangeShiftDue, playedMs, remainingGameMs, replan, setAttendance, setOut, setPlayedMinutes, shiftTarget, spotOf, streakMs,
-  subChanges, subIn, subPlan, toggleClock, useTimeout, STAT_LABELS, type MinuteStatus, type StatKey,
+  subChanges, subIn, subPlan, toggleClock, useTimeout, STAT_LABELS, type Game, type MinuteStatus, type StatKey,
 } from '../domain/game';
 import { fmtMin, lineupIds, lists, shiftLabel } from '../domain/planner';
+import { fairness, suggestSubs, type ManualPick, type SubSuggestion } from '../domain/manual';
 import { shortNames } from '../domain/names';
 import { playsSpot } from '../domain/roles';
 import { SPOTS, type Player, type Spot } from '../domain/types';
@@ -23,6 +24,9 @@ export function Live() {
   const running = game?.runningSince != null;
   const now = useNow(running);
   const [sel, setSel] = useState<Sel>(null);
+  // Manual mode: kids the coach tapped off (court) and on (bench); the app suggests the rest.
+  const [picks, setPicks] = useState<ManualPick>(NO_PICKS);
+  const [alt, setAlt] = useState(0);
   const [mode, setMode] = useState<Mode>('sub');
   const [sheet, setSheet] = useState(false);
   const [confirmEnd, setConfirmEnd] = useState(false);
@@ -38,6 +42,13 @@ export function Live() {
     const t = setTimeout(() => setSel(null), 6000);
     return () => clearTimeout(t);
   }, [sel]);
+
+  // Same for manual picks, with more time to read the suggestion.
+  useEffect(() => {
+    if (!picks.outs.length && !picks.ins.length) return;
+    const t = setTimeout(() => setPicks(NO_PICKS), 30000);
+    return () => clearTimeout(t);
+  }, [picks]);
 
   useEffect(() => {
     if (!confirmEnd) return;
@@ -90,9 +101,17 @@ export function Live() {
   const changes = nextIdx !== null ? subChanges(game, nextIdx) : [];
   const target = nextIdx !== null ? shiftTarget(game, nextIdx) : null;
   const targetIds = target ? lineupIds(target) : [];
-  const goingOut = new Set(preTip ? [] : courtIds.filter((id) => target && !targetIds.includes(id)));
-  const plan = nextIdx !== null ? subPlan(game, nextIdx) : { subs: [], moves: [] };
-  const comingIn = new Map(preTip ? [] : plan.subs.filter((c) => c.in).map((c) => [c.in!, c]));
+  const picking = manual && (picks.outs.length > 0 || picks.ins.length > 0);
+  const suggestions = picking ? suggestSubs(game, roster, picks, now) : [];
+  const suggestion = suggestions.length ? suggestions[alt % suggestions.length] : null;
+  const suggestedIds = suggestion ? lineupIds(suggestion.court) : [];
+  const goingOut = new Set(
+    manual
+      ? courtIds.filter((id) => suggestion && !suggestedIds.includes(id))
+      : preTip ? [] : courtIds.filter((id) => target && !targetIds.includes(id)),
+  );
+  const plan = suggestion ? { subs: suggestion.subs, moves: suggestion.moves } : nextIdx !== null ? subPlan(game, nextIdx) : { subs: [], moves: [] };
+  const comingIn = new Map(preTip && !manual ? [] : plan.subs.filter((c) => c.in).map((c) => [c.in!, c]));
   // A planned shift that keeps the same five on (e.g. the closing five's second shift) isn't a sub.
   const noChange = !!nextShift && nextShift.half === game.half && changes.length === 0 && !preTip;
   // Time until the next sub: negative when it's late. Next half's first shift is due at the break.
@@ -152,9 +171,32 @@ export function Live() {
     return true;
   };
 
+  const togglePick = (side: keyof ManualPick, id: string) => {
+    setAlt(0);
+    setPicks((p) => ({ ...p, [side]: p[side].includes(id) ? p[side].filter((x) => x !== id) : [...p[side], id] }));
+  };
+
+  const doManualSub = () => {
+    if (!suggestion) return;
+    const court = suggestion.court;
+    const first = suggestion.subs[0];
+    act((g) => applyLineup(g, court, Date.now()));
+    setPicks(NO_PICKS);
+    setAlt(0);
+    setToast(
+      first?.in
+        ? `${suggestion.subs.filter((c) => c.in).map((c) => nm(c.in)).join(', ')} in. Undo if that was a mistake.`
+        : 'Done. Undo if that was a mistake.',
+    );
+  };
+
   const tapCourt = (spot: Spot) => {
     const id = game.court[spot];
     if (id && tapPlayer(id)) return;
+    if (manual) {
+      if (id) togglePick('outs', id);
+      return;
+    }
     if (sel && 'bench' in sel) {
       const b = sel.bench;
       act((g) => subIn(g, b, spot, Date.now()));
@@ -180,6 +222,7 @@ export function Live() {
       setToast(`${nm(p.id)} is ${game.players[p.id]?.out === 'fouled' ? 'fouled out' : 'out injured'}.`);
       return;
     }
+    if (manual) return togglePick('ins', p.id);
     if (sel && 'spot' in sel) {
       const spot = sel.spot;
       const out = game.court[spot];
@@ -219,7 +262,7 @@ export function Live() {
           out: !!game.players[p.id]?.out,
           offSpot: !lists(p, s),
           leaving: goingOut.has(p.id),
-          starting: preTip,
+          starting: preTip && !goingOut.has(p.id),
           pick: bestSpot === s,
           dim: !!selBench && fit(selBench, s) === 0,
           subText: selBench ? `on ${mins(streakMs(game, p.id, now))}m · ${fmtMin(playedMs(game, p.id, now) / 60000)} tot` : undefined,
@@ -230,7 +273,9 @@ export function Live() {
   const timeoutsLeft = settings.timeoutsPerHalf - (game.timeoutsUsed[game.half] ?? 0);
   const selName = sel && 'bench' in sel ? nm(sel.bench) : sel ? nm(game.court[sel.spot]) : null;
   const hint =
-    mode === 'foul'
+    manual && mode === 'sub'
+      ? null
+      : mode === 'foul'
       ? 'Tap the player who fouled'
       : mode !== 'sub'
         ? `Tap a player: +1 ${STAT_LABELS[mode].toLowerCase()}`
@@ -293,7 +338,12 @@ export function Live() {
       />
 
       <div className="court-wrap">
-        <Court tokens={tokens} selected={sel && 'spot' in sel ? sel.spot : null} highlightEmpty={!!sel} onTap={tapCourt} />
+        <Court
+          tokens={tokens}
+          selected={sel && 'spot' in sel ? sel.spot : null}
+          highlightEmpty={!!sel || (manual && !!suggestion)}
+          onTap={tapCourt}
+        />
         {(hint || toast) && <div className={`court-hint ${toast && !hint ? 'toast' : ''}`}>{hint ?? toast}</div>}
       </div>
 
@@ -312,24 +362,28 @@ export function Live() {
         </div>
       )}
       {manual ? (
-        <div className="next-card free">
-          <div className="next-head">
-            <span className="next-title">Free subs</span>
-            <button className="btn small ghost" onClick={() => {
-                const res = resumePlan(roster, game, settings, Date.now(), state.closing);
-                act(() => res.game);
-                const high = res.warnings.filter((w) => w.level === 'high');
-                setToast(high.length ? `Back on the plan. ⚠ ${high[0].message}` : 'Back on the plan for the rest of the game.');
-              }}>
-              Back to plan
-            </button>
-          </div>
-          <p className="sub-same">
-            {mins10.short.length
-              ? `⚠ Still short: ${mins10.short.map((x) => `${nm(x.id)} ${fmtMin(x.needMs / 60000)}m`).join(', ')}`
-              : 'No planned subs. Tap a kid on court, then who goes in.'}
-          </p>
-        </div>
+        <ManualCard
+          game={game}
+          names={nm}
+          preTip={preTip}
+          picking={picking}
+          suggestion={suggestion}
+          options={suggestions.length}
+          nudges={manualNudges(game, roster, now, nm)}
+          onGo={doManualSub}
+          onOther={() => setAlt((a) => a + 1)}
+          onClear={() => {
+            setPicks(NO_PICKS);
+            setAlt(0);
+          }}
+          onPlan={() => {
+            const res = resumePlan(roster, game, settings, Date.now(), state.closing);
+            act(() => res.game);
+            setPicks(NO_PICKS);
+            const high = res.warnings.filter((w) => w.level === 'high');
+            setToast(high.length ? `On a plan now. ⚠ ${high[0].message}` : 'On a plan for the rest of the game.');
+          }}
+        />
       ) : game.needsReplan ? (
         <div className="next-card replan">
           <div className="next-head">
@@ -418,7 +472,7 @@ export function Live() {
           return (
             <button
               key={p.id}
-              className={`chip st-${st} ${sel && 'bench' in sel && sel.bench === p.id ? 'sel' : ''} ${ps.out || notHere ? 'out' : ''} ${inChange ? 'queued' : ''} ${bestBench === p.id ? 'pick' : ''} ${selSpot !== null && fit(p, selSpot) === 0 ? 'dim' : ''}`}
+              className={`chip st-${st} ${(sel && 'bench' in sel && sel.bench === p.id) || picks.ins.includes(p.id) ? 'sel' : ''} ${ps.out || notHere ? 'out' : ''} ${inChange ? 'queued' : ''} ${bestBench === p.id ? 'pick' : ''} ${selSpot !== null && fit(p, selSpot) === 0 ? 'dim' : ''}`}
               onClick={() => tapBench(p)}
             >
               <span className="chip-name">{nm(p.id)}</span>
@@ -429,7 +483,9 @@ export function Live() {
                     ? (ps.out === 'fouled' ? 'FOULED' : 'HURT')
                     : selSpot !== null
                       ? `sat ${mins(streakMs(game, p.id, now))}m`
-                      : `${fmtMin(ms / 60000)}m`}
+                      : manual && !preTip
+                        ? `${fmtMin(ms / 60000)}m · sat ${mins(streakMs(game, p.id, now))}`
+                        : `${fmtMin(ms / 60000)}m`}
                 {selSpot === null && !ps.out && !notHere && (st === 'warn' || st === 'danger') && <span className="need"> -{fmtMin(need)}</span>}
                 {!ps.out && ps.fouls > 0 && ` F${ps.fouls}`}
                 {inChange?.spot && bestBench !== p.id && <span className="tag-spot">{inChange.spot}</span>}
@@ -576,6 +632,111 @@ function PlayersSheet({ onClose, now }: { onClose: () => void; now: number }) {
         })}
       </ul>
     </Sheet>
+  );
+}
+
+const NO_PICKS: ManualPick = { outs: [], ins: [] };
+
+/** Gentle hints for manual mode: no 1 on court, who has been on longest, who is behind an even share. */
+function manualNudges(game: Game, roster: Player[], now: number, nm: (id: string) => string): string[] {
+  const out: string[] = [];
+  const byId = new Map(roster.map((p) => [p.id, p]));
+  const courtIds = lineupIds(game.court);
+  const one = game.court[1] ? byId.get(game.court[1]) : undefined;
+  if (!one || !playsSpot(one, 1)) {
+    const can = courtIds.map((id) => byId.get(id)).find((p) => p && playsSpot(p, 1));
+    out.push(can ? `⚠ ${nm(can.id)} should be the 1. Tap anyone to fix it.` : '⚠ Nobody on court plays the 1.');
+  }
+  if (game.halfElapsedMs === 0 && game.runningSince === null) return out;
+  const longest = courtIds
+    .map((id) => ({ id, ms: streakMs(game, id, now) }))
+    .sort((a, b) => b.ms - a.ms)[0];
+  if (longest && longest.ms >= 4 * 60000) out.push(`${nm(longest.id)} has been on ${fmtMin(longest.ms / 60000)} min.`);
+  const behind = fairness(game, roster, now).filter((f) => f.diffMs <= -2 * 60000 && !courtIds.includes(f.id)).slice(0, 3);
+  if (behind.length) out.push(`Behind an even share: ${behind.map((b) => `${nm(b.id)} −${fmtMin(-b.diffMs / 60000)}`).join(', ')}`);
+  return out;
+}
+
+function ManualCard(props: {
+  game: Game;
+  names: (id: string | null | undefined) => string;
+  preTip: boolean;
+  picking: boolean;
+  suggestion: SubSuggestion | null;
+  options: number;
+  nudges: string[];
+  onGo: () => void;
+  onOther: () => void;
+  onClear: () => void;
+  onPlan: () => void;
+}) {
+  const { game, names: nm, preTip, picking, suggestion: sg } = props;
+  return (
+    <div className={`next-card free ${picking ? 'due' : ''}`}>
+      <div className="next-head">
+        <span className="next-title">{preTip ? (game.half === 0 ? 'Starting five' : `Half ${game.half + 1} five`) : 'Manual subs'}</span>
+        {picking ? (
+          <>
+            <button className="btn small ghost" onClick={props.onClear}>
+              Clear
+            </button>
+            {props.options > 1 && (
+              <button className="btn small ghost" onClick={props.onOther}>
+                Other
+              </button>
+            )}
+            <button className="btn small do-sub" onClick={props.onGo} disabled={!sg}>
+              Go
+            </button>
+          </>
+        ) : (
+          <button className="btn small ghost" onClick={props.onPlan}>
+            {game.plan ? 'Back to plan' : 'Make a plan'}
+          </button>
+        )}
+      </div>
+      {picking && sg ? (
+        <>
+          <ul className="sub-rows">
+            {sg.subs.map((c) => (
+              <li key={`${c.in}-${c.out}`}>
+                {c.spot ? <span className="chip-spot">{c.spot}</span> : <span />}
+                <span className="sub-in">{c.in ? nm(c.in) : 'nobody'}</span>
+                <span className="sub-arrow">{c.out ? (c.in ? 'for' : '') : 'in'}</span>
+                <span className="sub-out">{c.out ? nm(c.out) : ''}</span>
+              </li>
+            ))}
+          </ul>
+          {sg.moves.length > 0 && (
+            <ul className="move-rows">
+              {sg.moves.map((m) => (
+                <li key={m.id}>
+                  <b>{nm(m.id)}</b> moves {m.from} → {m.to}
+                </li>
+              ))}
+            </ul>
+          )}
+          {!sg.subs.length && !sg.moves.length && <p className="sub-same">No change.</p>}
+          {sg.noPoint && <p className="sub-same">⚠ Nobody left on court plays the 1.</p>}
+          {sg.offRole.length > 0 && <p className="sub-same">Out of role: {sg.offRole.map((id) => nm(id)).join(', ')}</p>}
+        </>
+      ) : picking ? (
+        <p className="sub-same">No one on the bench can come in.</p>
+      ) : (
+        <>
+          <p className="sub-same">
+            {preTip
+              ? 'Tap a kid to swap them out before Start. The app picks who comes in.'
+              : 'Tap who looks tired (and anyone you want in). The app picks the rest.'}
+          </p>
+          {props.nudges.map((n) => (
+            <p key={n} className="sub-same">
+              {n}
+            </p>
+          ))}
+        </>
+      )}
+    </div>
   );
 }
 
