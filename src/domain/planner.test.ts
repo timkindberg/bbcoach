@@ -569,3 +569,56 @@ describe('minute-based stint limits', () => {
     expect(warnings.find((w) => w.code === 'long-stint')?.message).toBe('ava plays 10 min in a row (through H1 5:00).');
   });
 });
+
+describe('two kids absent (8 here, 6:40 then 5:00 shifts, 8:00 court limit)', () => {
+  // Tim's 12/19 game: Miles and Shrimpy out. The plan gave Theo 35 min while Judah got 16.5, less than Wayne,
+  // who is a lower level.
+  const q = (id: string, primary: Spot, sec: Spot[], tier?: Tier, core = false): Player => ({ ...p(id, primary, sec, tier), core });
+  const players: Player[] = [
+    q('leo', 1, [], undefined, true),
+    q('danny', 1, [], undefined, true),
+    q('ari', 2, [3], 3, true),
+    q('owen', 2, [3], 3, true),
+    q('roman', 4, [5], 3, true),
+    q('wayne', 2, [3], 1),
+    q('theo', 5, [4], undefined, true),
+    q('judah', 4, [5]),
+  ];
+  const five = { 1: 'leo', 2: 'ari', 3: 'owen', 4: 'roman', 5: 'theo' };
+  const base = { ...S, shiftsByHalf: [3, 4], minCore: 3, maxSitMinutes: 10, maxPlayMinutes: 8 };
+  const longest = (plan: Plan, id: string) => {
+    let on = 0;
+    let max = 0;
+    for (const sh of plan.shifts) {
+      on = Object.values(sh.lineup).includes(id) ? on + sh.durationMin : 0;
+      max = Math.max(max, on);
+    }
+    return max;
+  };
+
+  it('closing five for the last 5:00: minutes 23-28, nobody past 13:20 straight, Judah not below Wayne', () => {
+    const input: PlanInput = { players, settings: { ...base, closingMinutes: 5 }, opening: five, closing: five };
+    const { plan, minutes, warnings } = planGame(input);
+    expectSoundPlan(input, plan);
+    expect(warnings.filter((w) => w.code === 'unlisted-spot' || w.code === 'closing')).toEqual([]);
+    for (const pl of players) {
+      expect(minutes[pl.id], pl.id).toBeLessThanOrEqual(29);
+      expect(longest(plan, pl.id), pl.id).toBeLessThan(14);
+    }
+    expect(minutes.judah).toBeGreaterThanOrEqual(minutes.wayne);
+  });
+
+  it('closing five for the last 10:00 (same five as the start): the best that fits, roles and close kept', () => {
+    // With 3 cutters and 3 screeners and the same five starting and closing, one cutter and one screener have to
+    // play 20 straight. The planner should still not go past that, and Judah shouldn't drop below Wayne.
+    const input: PlanInput = { players, settings: { ...base, closingMinutes: 10 }, opening: five, closing: five };
+    const { plan, minutes, warnings } = planGame(input);
+    expectSoundPlan(input, plan);
+    expect(warnings.filter((w) => w.code === 'unlisted-spot' || w.code === 'closing')).toEqual([]);
+    for (const pl of players) {
+      expect(minutes[pl.id], pl.id).toBeLessThanOrEqual(33.4);
+      expect(longest(plan, pl.id), pl.id).toBeLessThanOrEqual(20.01);
+    }
+    expect(minutes.judah).toBeGreaterThanOrEqual(minutes.wayne);
+  });
+});

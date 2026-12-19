@@ -43,13 +43,19 @@ export interface PlanResult {
 
 // Weights, in the league's priority order. Each is large enough that a lower rule never
 // outweighs a higher one in realistic rosters.
+const EPS = 1e-6;
 const W_MIN = 1_000_000; // per minute under the minimum
 const W_SPOT1 = 100_000; // shift without a spot-1 player at spot 1
-// Out of role (a screener at a cutter spot, say) outranks even minutes: kids practise one job in the set.
-const W_ROLE = 3_000; // player at a spot outside their roles
+// Out of role (a screener at a cutter spot, say) outranks even minutes and long stretches: kids practise one job
+// in the set. It sits above a 20-minute stretch so a short roster doesn't push a 1 onto the wing.
+const W_ROLE = 15_000; // player at a spot outside their roles
 const W_SECONDARY = 1; // prefer primary over secondary spots
 const W_SAME_ROLE = 2; // the other spot of a role they play (2<->3, 4<->5): just as good in the set
-const W_EVEN = 10; // per squared minute away from the mean
+// Even minutes has to hold its own against the minute limits: with only 8 kids the limits can't all be met, and a
+// weak evenness weight let one kid soak up 35 min while another got 16.
+const W_EVEN = 40; // per squared minute away from the mean
+// A weaker kid (lower level) shouldn't out-play a stronger one: per minute of the gap, for each such pair.
+const W_LEVEL_ORDER = 150;
 const W_TIER = 4; // per squared tier point away from the average shift
 // Long bench stints: kids get bored and cold. Just under role so the set stays intact, well above even minutes.
 const W_SIT = 2_500; // per shift beyond the consecutive-sit limit
@@ -58,11 +64,19 @@ const W_STINT = 20; // per shift beyond the consecutive-play limit
 // bored ones, so both sit just under roles and well above even minutes.
 const W_SIT_MIN = 500;
 const W_STINT_MIN = 600;
-const EPS = 1e-6;
+// ...plus this per squared minute over, so the overflow is shared out: when the limits can't all hold (few kids
+// here), two kids 5 minutes over beat one kid 15 minutes over (a 23-minute stretch for a kid who lasts 5).
+const W_OVER_SQ = 40;
+/** Cost of a stretch growing from `from` to `to` minutes against a limit of `cap`. */
+function overCost(w: number, cap: number, from: number, to: number): number {
+  const a = Math.max(0, from - cap);
+  const b = Math.max(0, to - cap);
+  return b > EPS ? w * (b - a) + W_OVER_SQ * (b * b - a * a) : 0;
+}
 // Opening/closing lineups sit just under the minimum-minutes and spot-1 rules, above spot fit and evenness.
 // "Always at least N core kids on the floor" is the coach's rule: above the start/close fives and roles.
-const W_CORE = 20_000; // per core player short in a shift
-const W_CLOSE = 12_000; // per opening/closing-lineup player missing from that shift (beats a couple of long-sit penalties)
+const W_CORE = 50_000; // per core player short in a shift
+const W_CLOSE = 30_000; // per opening/closing-lineup player missing from that shift (beats even a 20-minute stretch)
 
 export function lists(player: Player, spot: Spot): boolean {
   return player.primarySpot === spot || player.secondarySpots.includes(spot);
@@ -200,6 +214,10 @@ export function planGame(input: PlanInput): PlanResult {
   const active = players.map((_, p) => free.some((s) => avail[s][p]));
   const tierOf = players.map((p) => p.tier ?? 2);
   const avgTier = tierOf.reduce((a, b) => a + b, 0) / Math.max(1, n);
+  // [lower level, higher level] pairs among kids who are here for the whole game (late or leaving kids can't compare).
+  const fullGame = players.map((p) => !input.availability?.[p.id]);
+  const levelPairs: [number, number][] = [];
+  for (let a = 0; a < n; a++) for (let b = 0; b < n; b++) if (fullGame[a] && fullGame[b] && tierOf[a] < tierOf[b]) levelPairs.push([a, b]);
 
   const assignCache = new Map<string, { lineup: Lineup; cost: number }>();
   const assign = (set: number[]) => {
@@ -249,6 +267,7 @@ export function planGame(input: PlanInput): PlanResult {
     }
     const mean = cnt ? sum / cnt : 0;
     for (let p = 0; p < n; p++) if (active[p]) c += W_EVEN * (mins[p] - mean) ** 2;
+    for (const [lo, hi] of levelPairs) if (mins[lo] > mins[hi] + EPS) c += W_LEVEL_ORDER * (mins[lo] - mins[hi]);
     // Consecutive sits within each player's availability window.
     for (let p = 0; p < n; p++) {
       if (minuteLimits) {
@@ -258,16 +277,16 @@ export function planGame(input: PlanInput): PlanResult {
           const d = slots[s].durationMin;
           if (sets[s].includes(p)) {
             sat = 0;
+            if (playCap > 0) c += overCost(W_STINT_MIN, playCap, on, on + d);
             on += d;
-            if (playCap > 0 && on > playCap + EPS) c += W_STINT_MIN * Math.min(d, on - playCap);
           } else {
             on = 0;
             if (!avail[s][p]) {
               sat = 0;
               continue;
             }
+            c += overCost(W_SIT_MIN, sitCap, sat, sat + d);
             sat += d;
-            if (sat > sitCap + EPS) c += W_SIT_MIN * Math.min(d, sat - sitCap);
           }
         }
         continue;
@@ -331,7 +350,30 @@ export function planGame(input: PlanInput): PlanResult {
     let c = cost(sets);
     for (let it = 0; it < iters && free.length; it++) {
       const s = pick(free);
-      if (rand() < 0.6) {
+      const roll = rand();
+      if (roll < 0.2) {
+        // Swap two kids' schedules over a run of shifts (fixes long stretches that single swaps can't reach).
+        const t = pick(free);
+        const lo = Math.min(s, t);
+        const hi = Math.max(s, t);
+        const x = Math.floor(rand() * n);
+        const y = Math.floor(rand() * n);
+        if (x === y) continue;
+        const touched: [number, number[]][] = [];
+        for (let k = lo; k <= hi; k++) {
+          if (lockedSets[k]) continue;
+          const hasX = sets[k].includes(x);
+          const hasY = sets[k].includes(y);
+          if (hasX === hasY) continue;
+          if (hasX ? !avail[k][y] : !avail[k][x]) continue;
+          touched.push([k, sets[k]]);
+          sets[k] = sets[k].map((q) => (q === x ? y : q === y ? x : q));
+        }
+        if (!touched.length) continue;
+        const nc = cost(sets);
+        if (nc <= c) c = nc;
+        else for (const [k, old] of touched) sets[k] = old;
+      } else if (roll < 0.65) {
         // Swap a court player with an available bench player in one shift.
         const bench = players.map((_, p) => p).filter((p) => avail[s][p] && !sets[s].includes(p));
         if (!bench.length || !sets[s].length) continue;
