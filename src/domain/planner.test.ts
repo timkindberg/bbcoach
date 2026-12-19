@@ -622,3 +622,46 @@ describe('two kids absent (8 here, 6:40 then 5:00 shifts, 8:00 court limit)', ()
     expect(minutes.judah).toBeGreaterThanOrEqual(minutes.wayne);
   });
 });
+
+describe('levels: a weaker kid never out-plays a stronger one (8 here, 5:00 shifts, 10:00 limits)', () => {
+  // Tim's 12/19 plan after PR 20: Wayne (level 1) got 25 while Leo and Danny (level 2) got 20.
+  const q = (id: string, primary: Spot, sec: Spot[], tier?: Tier, core = false): Player => ({ ...p(id, primary, sec, tier), core });
+  const settings = { ...S, shiftsByHalf: [4, 4], closingMinutes: 5, minCore: 3, maxSitMinutes: 10, maxPlayMinutes: 10 };
+  const opening = { 1: 'leo', 2: 'ari', 3: 'owen', 4: 'judah', 5: 'theo' };
+  const closing = { 1: 'leo', 2: 'ari', 3: 'owen', 4: 'roman', 5: 'theo' };
+  const team = (leoTier?: Tier, dannySpots: Spot[] = []): Player[] => [
+    q('leo', 1, [], leoTier, true),
+    q('danny', 1, dannySpots, undefined, true),
+    q('ari', 2, [3], 3, true),
+    q('owen', 2, [3], 3, true),
+    q('roman', 4, [5], 3, true),
+    q('wayne', 2, [3, 4, 5], 1),
+    q('theo', 5, [4], undefined, true),
+    q('judah', 4, [5, 2, 3]),
+  ];
+  const expectLevelOrder = (players: Player[], minutes: Record<string, number>) => {
+    for (const a of players)
+      for (const b of players)
+        if ((a.tier ?? 2) < (b.tier ?? 2)) expect(minutes[a.id], `${a.id} vs ${b.id}`).toBeLessThanOrEqual(minutes[b.id] + 1e-6);
+  };
+
+  it('Wayne plays no more than Leo and Danny', () => {
+    const players = team();
+    const input: PlanInput = { players, settings, opening, closing };
+    const { plan, minutes, warnings } = planGame(input);
+    expectSoundPlan(input, plan);
+    expect(warnings.filter((w) => w.code === 'unlisted-spot')).toEqual([]);
+    // (Roman, level 3, can't reach Theo's 30 here: he isn't in the starting five and the 10:00 limit caps him.)
+    for (const id of ['leo', 'danny', 'judah']) expect(minutes.wayne, id).toBeLessThanOrEqual(minutes[id]);
+  });
+
+  it('Leo at level 3 with Danny as a backup cutter: Leo plays the most at the 1, order still holds', () => {
+    const players = team(3, [2, 3]);
+    const input: PlanInput = { players, settings, opening, closing };
+    const { plan, minutes, warnings } = planGame(input);
+    expectSoundPlan(input, plan);
+    expect(warnings.filter((w) => w.code === 'unlisted-spot')).toEqual([]);
+    expectLevelOrder(players, minutes);
+    expect(minutes.leo).toBeGreaterThan(minutes.danny);
+  });
+});

@@ -54,8 +54,9 @@ const W_SAME_ROLE = 2; // the other spot of a role they play (2<->3, 4<->5): jus
 // Even minutes has to hold its own against the minute limits: with only 8 kids the limits can't all be met, and a
 // weak evenness weight let one kid soak up 35 min while another got 16.
 const W_EVEN = 40; // per squared minute away from the mean
-// A weaker kid (lower level) shouldn't out-play a stronger one: per minute of the gap, for each such pair.
-const W_LEVEL_ORDER = 150;
+// A weaker kid (lower level) shouldn't out-play a stronger one: per minute of the gap, for each such pair. Strong
+// enough to beat even minutes (Wayne, level 1, got 25 while Leo and Danny got 20), still well under roles.
+const W_LEVEL_ORDER = 600;
 const W_TIER = 4; // per squared tier point away from the average shift
 // Long bench stints: kids get bored and cold. Just under role so the set stays intact, well above even minutes.
 const W_SIT = 2_500; // per shift beyond the consecutive-sit limit
