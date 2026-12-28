@@ -449,7 +449,17 @@ export function replan(roster: Player[], g: Game, settings: Settings, now: numbe
       .filter((p) => g.attendance[p.id] === 'late' && g.half === 0)
       .map((p) => [p.id, { from: firstLaterHalf < 0 ? slots.length : firstLaterHalf }]),
   );
-  const result = planGame({ players, settings, shifts: slots, baseMinutes, availability, closing });
+  // Where each kid's current stretch stands, so the stint and sit limits count time already on or sitting
+  // (e.g. after a stretch of manual subs). The rest of the current shift is the locked first slot.
+  const onNow = new Set(lineupIds(g.court));
+  const initialOnMinutes: Record<string, number> = {};
+  const initialSitMinutes: Record<string, number> = {};
+  for (const p of players) {
+    const m = streakMs(g, p.id, now) / 60000;
+    if (onNow.has(p.id)) initialOnMinutes[p.id] = m;
+    else initialSitMinutes[p.id] = m;
+  }
+  const result = planGame({ players, settings, shifts: slots, baseMinutes, availability, closing, initialOnMinutes, initialSitMinutes });
   const newFuture = result.plan.shifts.slice(slots.length - future.length);
   const shifts = [...plan.shifts.slice(0, g.appliedShift + 1), ...newFuture];
   return { plan: { shifts }, warnings: result.warnings, minutes: result.minutes };

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { applyLineup, newGame, playedMs, resumePlan, toggleClock, type Game } from './game';
 import { manualStartingFive, suggestSubs } from './manual';
-import { lineupIds } from './planner';
+import { lineupIds, planGame } from './planner';
 import { DEFAULT_SETTINGS, type Lineup, type Player, type Spot } from './types';
 
 const S = DEFAULT_SETTINGS;
@@ -85,5 +85,28 @@ describe('manual subs', () => {
     expect(game.manual).toBeUndefined();
     expect(game.plan?.shifts.length).toBeGreaterThan(1);
     expect(game.plan!.shifts[game.appliedShift].lineup).toEqual(base);
+  });
+
+  it('a plan made mid-game counts how long kids have already been on', () => {
+    const settings = { ...S, halfMinutes: 20, shiftsPerHalf: 4, maxPlayMinutes: 8 };
+    // Six kids who can all play everywhere; one must sit the next shift.
+    const all = (id: string) => mk(id, 1, [2, 3, 4, 5]);
+    const six = ['a', 'b', 'c', 'd', 'e', 'f'].map(all);
+    const slots = [{ half: 0, startMin: 10, durationMin: 5 }, { half: 0, startMin: 15, durationMin: 5 }];
+    for (const tired of ['a', 'd', 'f']) {
+      const initialOnMinutes = Object.fromEntries(six.map((p) => [p.id, p.id === tired ? 9 : 0]));
+      const { plan } = planGame({ players: six, settings, shifts: slots, initialOnMinutes });
+      expect(lineupIds(plan.shifts[0].lineup)).not.toContain(tired);
+    }
+  });
+
+  it('a re-plan passes each kid\'s current stretch to the planner', () => {
+    const settings = { ...S, halfMinutes: 20, shiftsPerHalf: 4, maxPlayMinutes: 8 };
+    let g = onCourt(base);
+    g = applyLineup(g, { ...base, 4: 's3' }, 9 * MIN); // s3 just came on for s1
+    const { game } = resumePlan(roster, g, settings, 10 * MIN);
+    const next = lineupIds(game.plan!.shifts[game.appliedShift + 1].lineup);
+    // s3 has been on 1 minute and stays; the kids on for 10 straight minutes are the ones who sit.
+    expect(next).toContain('s3');
   });
 });
