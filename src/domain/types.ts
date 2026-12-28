@@ -65,6 +65,11 @@ export interface Shift {
 
 export interface Plan {
   shifts: Shift[];
+  /**
+   * Set when the plan starts mid-game (made after manual subs): what had happened before its first shift,
+   * so minutes and long stretches still count the time played by hand.
+   */
+  base?: { minutes: Record<string, number>; onMin: Record<string, number>; sitMin: Record<string, number> };
 }
 
 export type WarningCode =

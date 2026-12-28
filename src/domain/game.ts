@@ -415,9 +415,19 @@ export function presentPlayers(roster: Player[], g: Game): Player[] {
 /** Planner input for a pre-game plan: present players, with late ones arriving at halftime. */
 export function pregameInput(roster: Player[], g: Game, settings: Settings, closing?: Lineup | null, opening?: Lineup | null) {
   const players = presentPlayers(roster, g);
+  const base = g.plan?.base;
+  // A plan made mid-game starts at that point, so its 2nd half starts at a different shift number.
+  const secondHalf = base ? Math.max(0, g.plan!.shifts.findIndex((s) => s.half > 0)) : shiftsInHalf(settings, 0);
   const availability = Object.fromEntries(
-    players.filter((p) => g.attendance[p.id] === 'late').map((p) => [p.id, { from: shiftsInHalf(settings, 0) }]),
+    players.filter((p) => g.attendance[p.id] === 'late').map((p) => [p.id, { from: secondHalf }]),
   );
+  if (base) {
+    return {
+      players, settings, availability, closing, opening,
+      shifts: g.plan!.shifts.map((s) => ({ half: s.half, startMin: s.startMin, durationMin: s.durationMin })),
+      baseMinutes: base.minutes, initialOnMinutes: base.onMin, initialSitMinutes: base.sitMin,
+    };
+  }
   return { players, settings, availability, closing, opening };
 }
 
@@ -462,8 +472,11 @@ export function replan(roster: Player[], g: Game, settings: Settings, now: numbe
   const result = planGame({ players, settings, shifts: slots, baseMinutes, availability, closing, initialOnMinutes, initialSitMinutes });
   const newFuture = result.plan.shifts.slice(slots.length - future.length);
   const shifts = [...plan.shifts.slice(0, g.appliedShift + 1), ...newFuture];
-  return { plan: { shifts }, warnings: result.warnings, minutes: result.minutes };
+  return { plan: { ...plan, shifts }, warnings: result.warnings, minutes: result.minutes };
 }
+
+/** When switching to a plan mid-shift, the current shift is cut at the next multiple of this many minutes. */
+const SPLIT_MIN = 5;
 
 /**
  * Leave free subs and follow a plan again: skip planned shifts whose time has passed, then
@@ -479,10 +492,41 @@ export function resumePlan(roster: Player[], g: Game, settings: Settings, now: n
   plan.shifts.forEach((sh, i) => {
     if (i > applied && (sh.half < g.half || (sh.half === g.half && sh.startMin * 60000 <= elapsed))) applied = i;
   });
-  if (!wasPlanned && plan.shifts[applied]) plan.shifts[applied] = { ...plan.shifts[applied], lineup: { ...g.court } };
-  const base: Game = { ...g, appliedShift: applied, manual: undefined };
-  const res = replan(roster, base, settings, now, closing);
-  return { game: { ...base, plan: res.plan, needsReplan: undefined }, warnings: res.warnings };
+  let shifts = plan.shifts.slice();
+  let base: Plan['base'] = g.plan === plan ? plan.base : undefined;
+  const cur = shifts[applied];
+  if (cur) {
+    const elapsedMin = elapsed / 60000;
+    const end = cur.startMin + cur.durationMin;
+    if (!wasPlanned) {
+      // Nothing is known about the shifts played by hand: start the plan now, from what actually happened.
+      const startMin = cur.half === g.half ? Math.min(elapsedMin, end) : cur.startMin;
+      shifts = [{ ...cur, startMin, durationMin: end - startMin, lineup: { ...g.court } }, ...shifts.slice(applied + 1)];
+      applied = 0;
+      const ids = Object.keys(g.attendance);
+      const court = new Set(lineupIds(g.court));
+      base = {
+        minutes: Object.fromEntries(ids.map((id) => [id, playedMs(g, id, now) / 60000])),
+        onMin: Object.fromEntries(ids.filter((id) => court.has(id)).map((id) => [id, streakMs(g, id, now) / 60000])),
+        sitMin: Object.fromEntries(ids.filter((id) => !court.has(id)).map((id) => [id, streakMs(g, id, now) / 60000])),
+      };
+    }
+    // A long shift (e.g. 10 minutes) would keep the kids on now for all of its remaining time. Cut it at the next
+    // 5-minute mark (at least a minute away) so the plan can sub sooner.
+    const first = shifts[applied];
+    const cut = cur.startMin + SPLIT_MIN * Math.ceil((elapsedMin + 1 - cur.startMin) / SPLIT_MIN);
+    if (cur.half === g.half && cut < end - 0.01 && cut > first.startMin) {
+      shifts = [
+        ...shifts.slice(0, applied),
+        { ...first, durationMin: cut - first.startMin },
+        { ...cur, startMin: cut, durationMin: end - cut },
+        ...shifts.slice(applied + 1),
+      ];
+    }
+  }
+  const next: Game = { ...g, plan: { shifts, ...(base ? { base } : {}) }, appliedShift: applied, manual: undefined };
+  const res = replan(roster, next, settings, now, closing);
+  return { game: { ...next, plan: res.plan, needsReplan: undefined }, warnings: res.warnings };
 }
 
 export interface SummaryRow {

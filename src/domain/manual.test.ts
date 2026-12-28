@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { applyLineup, newGame, playedMs, resumePlan, toggleClock, type Game } from './game';
+import { applyLineup, newGame, playedMs, pregameInput, resumePlan, toggleClock, type Game } from './game';
 import { manualStartingFive, suggestSubs } from './manual';
-import { lineupIds, planGame } from './planner';
+import { lineupIds, planGame, validatePlan } from './planner';
 import { DEFAULT_SETTINGS, type Lineup, type Player, type Spot } from './types';
 
 const S = DEFAULT_SETTINGS;
@@ -85,6 +85,27 @@ describe('manual subs', () => {
     expect(game.manual).toBeUndefined();
     expect(game.plan?.shifts.length).toBeGreaterThan(1);
     expect(game.plan!.shifts[game.appliedShift].lineup).toEqual(base);
+    // The plan starts now: no empty shifts for the time played by hand, and it knows the minutes so far.
+    expect(game.plan!.shifts[0].startMin).toBe(7);
+    expect(game.plan!.shifts.every((s) => lineupIds(s.lineup).length === 5)).toBe(true);
+    expect(game.plan!.base?.minutes.pg).toBe(7);
+  });
+
+  it('cuts a long shift so the plan can sub before it ends', () => {
+    const settings = { ...S, shiftsByHalf: [2, 4] }; // 10-minute shifts in the 1st half
+    const g = onCourt(base);
+    const { game } = resumePlan(roster, g, settings, 12 * MIN);
+    const [now, next] = game.plan!.shifts;
+    expect([now.startMin, now.durationMin]).toEqual([12, 3]);
+    expect([next.startMin, next.durationMin, next.half]).toEqual([15, 5, 0]);
+  });
+
+  it('checks a plan made mid-game against the minutes played by hand', () => {
+    let g = onCourt(base);
+    ({ game: g } = resumePlan(roster, g, S, 12 * MIN));
+    const v = validatePlan(pregameInput(roster, g, S), g.plan!);
+    expect(v.minutes.pg).toBeGreaterThanOrEqual(12);
+    expect(v.warnings.filter((w) => w.code === 'short-handed' || w.code === 'no-spot1')).toEqual([]);
   });
 
   it('a plan made mid-game counts how long kids have already been on', () => {
