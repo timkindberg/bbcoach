@@ -26,6 +26,10 @@ export interface PlanInput {
   baseMinutes?: Record<string, number>;
   /** Consecutive shifts already sat before the first shift in `shifts`. */
   initialSits?: Record<string, number>;
+  /** Minutes each kid has already been sitting in a row before the first shift (live re-plans). Wins over initialSits. */
+  initialSitMinutes?: Record<string, number>;
+  /** Minutes each kid has already been on court in a row before the first shift (live re-plans). */
+  initialOnMinutes?: Record<string, number>;
   availability?: Record<string, Availability>;
   /** Preferred lineup for the first shift in `shifts` (e.g. the coach's balanced starting five). */
   opening?: Lineup | null;
@@ -232,6 +236,7 @@ export function planGame(input: PlanInput): PlanResult {
   };
 
   const minuteLimits = settings.maxSitMinutes !== undefined || settings.maxPlayMinutes !== undefined;
+  const stretch0 = players.map((p) => startStretch(input, p.id, slots));
   const sitCap = settings.maxSitMinutes ?? Infinity;
   const playCap = settings.maxPlayMinutes ?? 0;
 
@@ -272,8 +277,9 @@ export function planGame(input: PlanInput): PlanResult {
     // Consecutive sits within each player's availability window.
     for (let p = 0; p < n; p++) {
       if (minuteLimits) {
-        let sat = (input.initialSits?.[players[p].id] ?? 0) * (slots[0]?.durationMin ?? 0);
-        let on = 0;
+        const st = stretch0[p];
+        let sat = st.satMin;
+        let on = st.onMin;
         for (let s = 0; s < S; s++) {
           const d = slots[s].durationMin;
           if (sets[s].includes(p)) {
@@ -292,7 +298,7 @@ export function planGame(input: PlanInput): PlanResult {
         }
         continue;
       }
-      let run = input.initialSits?.[players[p].id] ?? 0;
+      let run = stretch0[p].satShifts;
       for (let s = 0; s < S; s++) {
         if (!avail[s][p]) {
           run = 0;
@@ -304,7 +310,7 @@ export function planGame(input: PlanInput): PlanResult {
       // Consecutive shifts on court (halftime doesn't count as rest).
       const cap = settings.maxConsecutivePlays ?? 0;
       if (cap > 0) {
-        let on = 0;
+        let on = stretch0[p].onShifts;
         for (let s = 0; s < S; s++) {
           if (sets[s].includes(p)) {
             if (++on > cap) c += W_STINT;
@@ -318,7 +324,7 @@ export function planGame(input: PlanInput): PlanResult {
   // Greedy start: fill each shift with whoever has played least, preferring long sitters and spot-1 coverage.
   const greedy = (): number[][] => {
     const mins = base.slice();
-    const sits = players.map((p) => input.initialSits?.[p.id] ?? 0);
+    const sits = players.map((_, p) => stretch0[p].satShifts);
     const sets: number[][] = [];
     for (let s = 0; s < S; s++) {
       let set: number[];
@@ -596,8 +602,9 @@ export function validatePlan(input: PlanInput, plan: Plan): { warnings: PlanWarn
     if (settings.maxSitMinutes !== undefined || settings.maxPlayMinutes !== undefined) {
       const sitCap = settings.maxSitMinutes ?? Infinity;
       const playCap = settings.maxPlayMinutes ?? 0;
-      let sat = 0;
-      let on = 0;
+      const st = startStretch(input, p.id, input.shifts ?? plan.shifts);
+      let sat = st.satMin;
+      let on = st.onMin;
       let sitFlag = false;
       let playFlag = false;
       plan.shifts.forEach((shift, s) => {
@@ -636,7 +643,8 @@ export function validatePlan(input: PlanInput, plan: Plan): { warnings: PlanWarn
       continue;
     }
 
-    let run = input.initialSits?.[p.id] ?? 0;
+    const st = startStretch(input, p.id, input.shifts ?? plan.shifts);
+    let run = st.satShifts;
     let flagged = false;
     plan.shifts.forEach((shift, s) => {
       if (!isAvailable(input, p.id, s)) {
@@ -658,7 +666,7 @@ export function validatePlan(input: PlanInput, plan: Plan): { warnings: PlanWarn
 
     const cap = settings.maxConsecutivePlays ?? 0;
     if (cap > 0) {
-      let on = 0;
+      let on = st.onShifts;
       let stintFlagged = false;
       plan.shifts.forEach((shift, s) => {
         if (lineupIds(shift.lineup).includes(p.id)) {
@@ -678,6 +686,19 @@ export function validatePlan(input: PlanInput, plan: Plan): { warnings: PlanWarn
   }
 
   return { warnings, minutes };
+}
+
+/**
+ * The stretch a kid is already in when the shifts start (from a live re-plan): minutes on or sitting,
+ * and the same counted in whole shifts for the shift-count limits.
+ */
+export function startStretch(input: PlanInput, id: string, slots: { durationMin: number; locked?: Lineup }[]) {
+  const first = slots.find((s) => !s.locked) ?? slots[0];
+  const unit = first?.durationMin || input.settings.halfMinutes / Math.max(1, input.settings.shiftsPerHalf);
+  const satMin = input.initialSitMinutes?.[id] ?? (input.initialSits?.[id] ?? 0) * (slots[0]?.durationMin ?? 0);
+  const onMin = input.initialOnMinutes?.[id] ?? 0;
+  const satShifts = input.initialSitMinutes?.[id] !== undefined ? Math.floor(satMin / unit + EPS) : (input.initialSits?.[id] ?? 0);
+  return { satMin, onMin, satShifts, onShifts: Math.floor(onMin / unit + EPS) };
 }
 
 export function fmtMin(m: number): string {
